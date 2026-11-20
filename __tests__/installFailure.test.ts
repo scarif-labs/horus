@@ -1,4 +1,5 @@
-import {classifyInstallFailure, cleanInstallLog, installFailureCopy} from '../src/terminal/installFailure';
+import {classifyInstallFailure, cleanInstallLog, installFailureCopy, killedBySystem, provisioningInstallFailure} from '../src/terminal/installFailure';
+import {installFailureIssueUrl} from '../src/terminal/InstallFailedOverlay';
 
 describe('installFailure', () => {
   test('trusts Android about being offline, then reads the log', () => {
@@ -33,5 +34,24 @@ describe('installFailure', () => {
     expect(installFailureCopy({kind: 'network'}, 'codex').advice).toContain('Settings › Downloads');
     expect(installFailureCopy({kind: 'network'}, 'claude').advice).not.toContain('mirror');
     expect(installFailureCopy({kind: 'offline'}, 'opencode')).toEqual(expect.objectContaining({title: 'Couldn’t install OpenCode', reason: 'Your phone is offline.'}));
+  });
+
+  test('reads exit 137 or SIGKILL as Android killing the install', () => {
+    expect(killedBySystem({exitCode: 137})).toBe(true);
+    expect(killedBySystem({commandExitCode: 137})).toBe(true);
+    expect(killedBySystem({signal: 'sigkill'})).toBe(true);
+    expect(killedBySystem({exitCode: 1, signal: 'sigterm'})).toBe(false);
+    expect(classifyInstallFailure('', 'apk_failed', true, true)).toBe('killed');
+    expect(classifyInstallFailure('', 'apk_failed', false, true)).toBe('offline');
+
+    // #286: tools install from onboarding, apk stage, process exit 137.
+    const failure = provisioningInstallFailure('toolchain_install_failed', {outcome: 'failed', stage: 'apk', exitCode: 137, log: ''});
+    expect(failure.kind).toBe('killed');
+    expect(installFailureCopy(failure, 'shell')).toEqual(expect.objectContaining({reason: 'Android stopped the installer.', advice: expect.stringContaining('Disable child process restrictions')}));
+    expect(decodeURIComponent(installFailureIssueUrl('shell', failure, {appVersion: '1.2.2', androidVersion: '36'}))).toContain('- Reason: killed');
+
+    // Horus's own timeout or cancel is not Android's doing.
+    expect(provisioningInstallFailure(undefined, {outcome: 'timed_out', exitCode: 137, log: ''}).kind).toBe('unknown');
+    expect(provisioningInstallFailure(undefined, {outcome: 'cancelled', exitCode: 137, log: ''}).kind).toBe('unknown');
   });
 });

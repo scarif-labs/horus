@@ -26,7 +26,7 @@ export function installFailureIssueUrl(
     '',
     `- Horus: ${safeVersion(environment.appVersion)}`,
     `- Android: ${safeVersion(environment.androidVersion)}`,
-    `- Reason: ${['offline', 'network', 'storage', 'permissions', 'node_version', 'packages', 'unknown'].includes(failure.kind) ? failure.kind : 'unknown'}`,
+    `- Reason: ${['offline', 'killed', 'network', 'storage', 'permissions', 'node_version', 'packages', 'unknown'].includes(failure.kind) ? failure.kind : 'unknown'}`,
     '',
     'Sanitized installation diagnostics (review before posting):',
     '',

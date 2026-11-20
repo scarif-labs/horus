@@ -52,7 +52,7 @@ import {TerminalControls, type TerminalArrow} from './TerminalControls';
 import {AppExitedOverlay, appExitIssueUrl, type AppExit} from './AppExitedOverlay';
 import {InstallFailedOverlay, installFailureIssueUrl} from './InstallFailedOverlay';
 import {sanitizeProvisionLog, safeExitCode, safeProvisionStage} from './provisioningDiagnostics';
-import {classifyInstallFailure, cleanInstallLog, INSTALL_LOG_TAIL_CHARS, type InstallFailure, type InstallFailureKind} from './installFailure';
+import {classifyInstallFailure, cleanInstallLog, killedBySystem, INSTALL_LOG_TAIL_CHARS, type InstallFailure, type InstallFailureKind} from './installFailure';
 import {readDeviceSnapshot} from '../device/deviceSnapshot';
 
 export type TerminalScreenProps = Readonly<{
@@ -394,7 +394,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     const commandExitCode = safeExitCode(Number(commandExit));
     const exitCode = safeExitCode(exit?.exitCode);
     setInstallFailure({
-      kind: kind ?? classifyInstallFailure(rawLog, stage, undefined),
+      kind: kind ?? classifyInstallFailure(rawLog, stage, undefined, errorCode === undefined && exit?.reason !== 'user_stop' && killedBySystem({exitCode, commandExitCode, signal: exit?.signal})),
       ...(stage === undefined ? {} : {stage}), ...(log === undefined ? {} : {log}),
       ...(errorCode === undefined ? {} : {errorCode}),
       diagnostics: {

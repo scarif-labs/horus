@@ -4,7 +4,7 @@ import {readProvisionDiagnostics, safeExitCode, safeProvisionStage, sanitizeProv
 import {toolchainInstallLabel} from './toolchainLabels';
 
 /** Why a first-run install stopped, as far as Horus can tell. */
-export type InstallFailureKind = 'offline' | 'network' | 'storage' | 'permissions' | 'node_version' | 'packages' | 'unknown';
+export type InstallFailureKind = 'offline' | 'killed' | 'network' | 'storage' | 'permissions' | 'node_version' | 'packages' | 'unknown';
 
 export type InstallFailure = Readonly<{
   kind: InstallFailureKind;
@@ -30,9 +30,19 @@ const NETWORK_PATTERN = new RegExp([
   'secure download connection failed',
 ].join('|'), 'i');
 
-/** Classifies a failed install from its log, its last stage, and whether Android sees a network. */
-export function classifyInstallFailure(log: string, stage: string | undefined, online: boolean | undefined): InstallFailureKind {
+/**
+ * SIGKILL, or exit 137 (128 + 9) from a shell. Horus's own timeouts and
+ * cancels have their own outcomes, so this is Android killing the process:
+ * low memory, or its limit on child processes.
+ */
+export function killedBySystem(exit: Readonly<{exitCode?: number; commandExitCode?: number; signal?: string}>): boolean {
+  return exit.signal === 'sigkill' || exit.exitCode === 137 || exit.commandExitCode === 137;
+}
+
+/** Classifies a failed install from its log, its last stage, whether Android sees a network, and whether Android killed it. */
+export function classifyInstallFailure(log: string, stage: string | undefined, online: boolean | undefined, killed = false): InstallFailureKind {
   if (online === false) return 'offline';
+  if (killed) return 'killed';
   if (/ENOSPC|No space left on device/i.test(log)) return 'storage';
   if (NETWORK_PATTERN.test(log)) return 'network';
   if (/EBADENGINE/i.test(log)) return 'node_version';
@@ -58,6 +68,9 @@ export function cleanInstallLog(raw: string): string | undefined {
   return tail.length > 0 ? tail : undefined;
 }
 
+/** What to try when Android kills a process inside Horus. */
+export const KILLED_ADVICE = 'This usually means the phone ran low on memory or limits background processes. Close other apps, keep Horus open on screen, and try again. On Android 14 or later, turning on Developer options › Disable child process restrictions also helps.';
+
 export type InstallFailureCopy = Readonly<{title: string; reason: string; advice: string}>;
 
 /** What the failure screen says, in plain words. */
@@ -71,6 +84,8 @@ export function installFailureCopy(failure: InstallFailure, toolchain: TerminalT
   switch (failure.kind) {
     case 'offline':
       return {title, reason: 'Your phone is offline.', advice: `Horus downloads ${label} the first time you open it. Turn on Wi-Fi or mobile data, then try again.`};
+    case 'killed':
+      return {title, reason: 'Android stopped the installer.', advice: KILLED_ADVICE};
     case 'network':
       return {title, reason: 'The download didn’t get through.', advice: `Check that your connection works and isn’t blocked by a VPN, firewall, or captive portal, then try again.${mirror}`};
     case 'storage':
@@ -103,7 +118,7 @@ export function installFailureDetails(failure: InstallFailure): string {
 
 export function provisioningInstallFailure(errorCode: string | undefined, diagnostics: ProvisioningDiagnostics | undefined): InstallFailure {
   return {
-    kind: classifyInstallFailure(diagnostics?.log ?? '', diagnostics?.stage, undefined),
+    kind: classifyInstallFailure(diagnostics?.log ?? '', diagnostics?.stage, undefined, diagnostics?.outcome === 'failed' && killedBySystem(diagnostics)),
     ...(errorCode === undefined ? {} : {errorCode}),
     ...(diagnostics === undefined ? {} : {diagnostics}),
   };
