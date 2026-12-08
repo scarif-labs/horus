@@ -93,6 +93,13 @@ class ProvisioningDiagnosticsTest {
     assertEquals("The secure download connection failed (TLS).", result.log)
     assertEquals("toolchain_network", result.errorCode())
   }
+  @Test fun debianDnsFailureAndBackgroundStartBlockedArePreserved() {
+    val dns = run("echo \"Temporary failure resolving 'deb.debian.org'\"; exit 21")
+    assertEquals("Could not resolve a download host.", dns.log)
+    assertEquals("toolchain_network", dns.errorCode())
+    val blocked = ProvisioningResult("not_started", log = ProvisioningText.BACKGROUND_START_BLOCKED)
+    assertEquals(ProvisioningText.BACKGROUND_START_BLOCKED, blocked.fields()["log"])
+  }
   @Test fun sharedSanitizationCasesMatchNativeBoundary() {
     val cases = JSONArray(javaClass.getResource("/provisioning-diagnostics.json")!!.readText())
     for (index in 0 until cases.length()) {

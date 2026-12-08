@@ -687,7 +687,13 @@ class TerminalSessionService : Service() {
           ProvisionGate.Admission.STARTED -> Unit
         }
         if (!retainForWork()) {
-          finishProvision { id -> provisionError(id, "internal_error", ProvisioningResult("not_started")) }
+          finishProvision { id ->
+            provisionError(
+              id,
+              "internal_error",
+              ProvisioningResult("not_started", log = ProvisioningText.BACKGROUND_START_BLOCKED),
+            )
+          }
           return
         }
         syncWakeLock(true)

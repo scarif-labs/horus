@@ -2175,6 +2175,36 @@ class ProotSessionLauncherTest {
     }
   }
 
+  @Test
+  fun toolchainProvisionScriptLogsUpstreamNpmAndPreservesInstallerExitCodes() {
+    val base = Files.createTempDirectory("horus-provision-script").toFile()
+    try {
+      val rootfs = File(base, "rootfs").apply { mkdirs() }
+      File(rootfs, "etc").mkdirs()
+      val home = File(base, "home").apply { mkdirs() }
+      val hostProc = File(base, "proc").apply { mkdirs() }
+      val spec = launcher(base, hostProc).toolchainProvisionLaunchSpec(
+        rootfsDir = rootfs,
+        guestHomeDir = home,
+        target = TerminalRuntimeContract.TOOLCHAIN_TARGET_CODEX,
+      )
+      val script = spec.argv.last()
+      assertTrue(script.contains("run_logged /root/.cache/horus/alpine-bootstrap.log install_upstream_npm"))
+      assertFalse(script.contains("install_upstream_npm >>/root/.cache/horus/alpine-bootstrap.log"))
+      assertTrue(script.contains("export npm_config_maxsockets=\"\${npm_config_maxsockets:-4}\""))
+      assertTrue(script.contains("export UV_THREADPOOL_SIZE=\"\${UV_THREADPOOL_SIZE:-2}\""))
+      assertTrue(script.contains("stage_codex_package || codex_stage_status=\$?"))
+      assertTrue(script.contains("exit \"\$codex_stage_status\""))
+      assertTrue(script.contains("error.cause.code"))
+      // Verify the rendered provisioning script is valid POSIX /bin/sh syntax.
+      val syntax = ProcessBuilder("/bin/sh", "-n", "-c", script).redirectErrorStream(true).start()
+      assertTrue(syntax.waitFor(10, TimeUnit.SECONDS))
+      assertEquals(syntax.inputStream.bufferedReader().readText(), 0, syntax.exitValue())
+    } finally {
+      base.deleteRecursively()
+    }
+  }
+
   private fun launcher(base: File, hostProc: File, scratch: File = File(base, "scratch"), hostDev: File = File("/dev")): ProotSessionLauncher =
     ProotSessionLauncher(
       runtime = ProotRuntimeLocator.LocatedRuntime(

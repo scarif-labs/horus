@@ -1,7 +1,8 @@
 import React from 'react';
 import {ActivityIndicator, Linking, Platform, StyleSheet, Text, View} from 'react-native';
 import type {OnboardingSetupOutcome} from '../profile/onboardingSetup';
-import {installFailureDetails, provisioningInstallFailure} from '../terminal/installFailure';
+import {installFailureDetails, KILLED_ADVICE, provisioningInstallFailure} from '../terminal/installFailure';
+import {BACKGROUND_START_BLOCKED} from '../terminal/provisioningDiagnostics';
 import {installFailureIssueUrl} from '../terminal/InstallFailedOverlay';
 import {readTerminalRuntimeStatus} from '../terminal/runtimeStatus';
 import {DISTRO_NAMES, type LinuxDistro, type NewProfileUser} from '../profile/profileStore';
@@ -410,6 +411,12 @@ function SetupStep({step, distro, user, rootfs, actions, onRootfs, onDone}: Setu
         {profile.kind === 'failed' && profile.stage === 'alpine-tools' ? (
           <View style={styles.problem} testID="setup-tools-failed">
             <Text style={styles.problemTitle}>Tools couldn’t be installed</Text>
+            {toolsFailure?.kind === 'killed' ? <Text style={styles.problemDetail} testID="setup-tools-killed">Android stopped the installer. {KILLED_ADVICE}</Text> : null}
+            {toolsFailure?.diagnostics?.log.includes(BACKGROUND_START_BLOCKED) ? (
+              <Text style={styles.problemDetail} testID="setup-tools-background-blocked">
+                {BACKGROUND_START_BLOCKED} Keep Horus open on screen while the install starts, then try again.
+              </Text>
+            ) : null}
             <Text selectable style={styles.problemDetail} testID="setup-tools-diagnostics">{installFailureDetails(toolsFailure ?? {kind: 'unknown'})}</Text>
             <Text style={styles.problemDetail}>Skip for now and they’ll install when you first open a terminal.</Text>
             <PrimaryButton label="TRY AGAIN" onPress={() => saveProfile(false)} testID="setup-tools-retry" />

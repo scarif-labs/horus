@@ -4,6 +4,7 @@ import type {TerminalToolchainTarget} from '../native/NativeTerminalRuntime';
 import {InteractivePressable as Pressable} from '../ui/InteractivePressable';
 import {UI_FONT_FAMILY} from '../ui/typography';
 import {HarnessMark} from './harnessLogos';
+import {KILLED_ADVICE, killedBySystem} from './installFailure';
 import {uiColors} from './palette';
 import {toolchainInstallLabel} from './toolchainLabels';
 
@@ -100,6 +101,7 @@ export function AppExitedOverlay({exit, toolchain, onRestart, onReport, onBack}:
         <Text style={styles.title}>{kind === 'closed' ? `${label} closed` : kind === 'command_failed' ? `${label} command failed` : kind === 'interrupted' ? `${label} interrupted` : `${label} quit unexpectedly`}</Text>
         {detail === undefined ? null : <Text style={styles.detail} testID="terminal-app-exited-detail">{detail}</Text>}
         {kind === 'command_failed' || kind === 'interrupted' ? <Text style={styles.advice} testID="terminal-app-exited-advice">{commandExitAdvice(toolchain, exit)}</Text> : null}
+        {kind === 'unexpected' && killedBySystem(exit) ? <Text style={styles.advice} testID="terminal-app-exited-advice">Android stopped {label}. {KILLED_ADVICE}</Text> : null}
         {exit.output === undefined ? null : (
           <View style={styles.outputBox}>
             <Text style={styles.outputLabel}>LAST SCREEN</Text>

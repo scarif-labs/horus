@@ -40,3 +40,22 @@ test('normal exits, ordinary shell command errors and GitHub interrupts stay dis
   expect(appExitKind('github', {signal: 'sigint'})).toBe('interrupted');
   expect(appExitKind('codex', {exitCode: 1})).toBe('unexpected');
 });
+
+test.each<AppExit>([{exitCode: 137}, {signal: 'sigkill'}])('a process Android killed explains why and stays reportable: %j', async exit => {
+  let renderer!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(async () => {
+    renderer = ReactTestRenderer.create(<AppExitedOverlay exit={exit} toolchain="claude" onRestart={jest.fn()} onReport={jest.fn()} />);
+  });
+  expect(renderer.root.findByProps({testID: 'terminal-app-exited-advice'}).props.children.join('')).toContain('Disable child process restrictions');
+  expect(renderer.root.findAllByProps({testID: 'terminal-app-report'}).length).toBeGreaterThan(0);
+  await ReactTestRenderer.act(async () => { renderer.unmount(); });
+});
+
+test('an ordinary crash gets no memory advice', async () => {
+  let renderer!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(async () => {
+    renderer = ReactTestRenderer.create(<AppExitedOverlay exit={{signal: 'sigsegv'}} toolchain="claude" onRestart={jest.fn()} onReport={jest.fn()} />);
+  });
+  expect(renderer.root.findAllByProps({testID: 'terminal-app-exited-advice'})).toHaveLength(0);
+  await ReactTestRenderer.act(async () => { renderer.unmount(); });
+});

@@ -1557,7 +1557,8 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
         npm_registry=${'$'}{npm_config_registry:-https://registry.npmjs.org}
         npm_registry=${'$'}{npm_registry%/}
         npm_work=${'$'}(mktemp -d /root/.cache/horus/npm.XXXXXX) || return 1
-        if node -e '
+        npm_result=0
+        node -e '
           const [url, integrity, out] = process.argv.slice(1);
           (async () => {
             const response = await fetch(url, {signal: AbortSignal.timeout(300000)});
@@ -1566,18 +1567,22 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
             const digest = "sha512-" + require("crypto").createHash("sha512").update(body).digest("base64");
             if (digest !== integrity) throw new Error("npm download failed its checksum");
             require("fs").writeFileSync(out, body);
-          })().catch(error => { console.error(error.message); process.exit(1); });
-        ' "${'$'}npm_registry/npm/-/npm-$UPSTREAM_NPM_VERSION.tgz" "$UPSTREAM_NPM_INTEGRITY" "${'$'}npm_work/npm.tgz" &&
-          mkdir -p "${'$'}npm_work/npm" /usr/local/lib/node_modules /usr/local/bin &&
-          tar -xzf "${'$'}npm_work/npm.tgz" -C "${'$'}npm_work/npm" --strip-components=1 &&
-          rm -rf "${'$'}upstream_npm_dir" &&
-          mv "${'$'}npm_work/npm" "${'$'}upstream_npm_dir" &&
-          printf '#!/bin/sh\nexec node %s/bin/npm-cli.js "$@"\n' "${'$'}upstream_npm_dir" > /usr/local/bin/npm &&
-          printf '#!/bin/sh\nexec node %s/bin/npx-cli.js "$@"\n' "${'$'}upstream_npm_dir" > /usr/local/bin/npx &&
-          chmod 755 /usr/local/bin/npm /usr/local/bin/npx; then
-          npm_result=0
-        else
-          npm_result=1
+          })().catch(error => {
+            const code = error && error.cause && error.cause.code ? " (" + error.cause.code + ")" : "";
+            console.error((error && error.message ? error.message : String(error)) + code);
+            process.exit(1);
+          });
+        ' "${'$'}npm_registry/npm/-/npm-$UPSTREAM_NPM_VERSION.tgz" "$UPSTREAM_NPM_INTEGRITY" "${'$'}npm_work/npm.tgz" || npm_result=${'$'}?
+        if [ "${'$'}npm_result" -eq 0 ]; then
+          {
+            mkdir -p "${'$'}npm_work/npm" /usr/local/lib/node_modules /usr/local/bin &&
+              tar -xzf "${'$'}npm_work/npm.tgz" -C "${'$'}npm_work/npm" --strip-components=1 &&
+              rm -rf "${'$'}upstream_npm_dir" &&
+              mv "${'$'}npm_work/npm" "${'$'}upstream_npm_dir" &&
+              printf '#!/bin/sh\nexec node %s/bin/npm-cli.js "$@"\n' "${'$'}upstream_npm_dir" > /usr/local/bin/npm &&
+              printf '#!/bin/sh\nexec node %s/bin/npx-cli.js "$@"\n' "${'$'}upstream_npm_dir" > /usr/local/bin/npx &&
+              chmod 755 /usr/local/bin/npm /usr/local/bin/npx
+          } || npm_result=${'$'}?
         fi
         rm -rf "${'$'}npm_work"
         return "${'$'}npm_result"
@@ -1651,7 +1656,7 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
         rm -rf "${'$'}codex_stage" || exit 1
         mkdir -p "${'$'}codex_stage" || exit 1
         trap 'rm -rf "${'$'}codex_stage"' EXIT
-        npm install --global --force --prefix "${'$'}codex_stage" --include=optional --no-package-lock --no-audit --no-fund --no-progress --loglevel=error @openai/codex || exit 1
+        npm install --global --force --prefix "${'$'}codex_stage" --include=optional --no-package-lock --no-audit --no-fund --no-progress --loglevel=error @openai/codex || exit ${'$'}?
         codex_entry="${'$'}codex_stage/lib/node_modules/@openai/codex/bin/codex.js"
         # Required recovery installs cannot reuse a top-level alias from an
         # earlier wrapper. Move the exact alias inside the staged wrapper.
@@ -1661,9 +1666,9 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
             const spec = p.optionalDependencies && p.optionalDependencies["@openai/codex-linux-arm64"];
             if (!spec || spec !== "npm:@openai/codex@" + p.version + "-linux-arm64") process.exit(1);
             console.log("@openai/codex-linux-arm64@" + spec);
-          ' "${'$'}{codex_entry%/bin/codex.js}/package.json") || exit 1
+          ' "${'$'}{codex_entry%/bin/codex.js}/package.json") || exit ${'$'}?
           rm -rf "${'$'}{codex_entry%/bin/codex.js}/node_modules/@openai/codex-linux-arm64" "${'$'}codex_stage/lib/node_modules/@openai/codex-linux-arm64" || exit 1
-          npm install --global --force --prefix "${'$'}codex_stage" --include=optional --no-package-lock --no-audit --no-fund --no-progress --loglevel=error "${'$'}codex_spec" || exit 1
+          npm install --global --force --prefix "${'$'}codex_stage" --include=optional --no-package-lock --no-audit --no-fund --no-progress --loglevel=error "${'$'}codex_spec" || exit ${'$'}?
         fi
         codex_native_path >/dev/null || exit 1
         if [ "${'$'}codex_platform" = "${'$'}codex_stage/lib/node_modules/@openai/codex-linux-arm64" ]; then
@@ -1713,9 +1718,11 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
               exit "${'$'}codex_status" ;;
           esac
         fi
-        if ! stage_codex_package; then
+        codex_stage_status=0
+        stage_codex_package || codex_stage_status=${'$'}?
+        if [ "${'$'}codex_stage_status" -ne 0 ]; then
           printf '%s\n' 'Codex recovery failed; the previous package was preserved. Check connectivity/free storage and retry.' >&2
-          exit 1
+          exit "${'$'}codex_stage_status"
         fi
       )
     """.trimIndent()
@@ -1723,6 +1730,10 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
       set -eu
       export HOME=/root
       export PATH=/root/.local/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      # Limit concurrent npm sockets and libuv worker threads during installs
+      # to lower peak memory and process/thread count under Android PRoot.
+      export npm_config_maxsockets="${'$'}{npm_config_maxsockets:-4}"
+      export UV_THREADPOOL_SIZE="${'$'}{UV_THREADPOOL_SIZE:-2}"
       target=${'$'}{HORUS_TOOLCHAIN_TARGET:-shell}
       case "${'$'}target" in
         shell|github|claude|codex|opencode) ;;
@@ -1930,7 +1941,7 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
         # Also replaces the npm 9 that pre-release Debian builds installed with apt.
         if [ "${'$'}horus_pkg" = apt ] && ! has_upstream_npm; then
           mark_provision_stage apk
-          if ! install_upstream_npm >>/root/.cache/horus/alpine-bootstrap.log 2>&1; then
+          if ! run_logged /root/.cache/horus/alpine-bootstrap.log install_upstream_npm; then
             mark_provision_stage apk_failed
             exit 21
           fi
@@ -1958,7 +1969,7 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
         mark_provision_stage claude
         install_claude() {
           rm -f /root/.local/bin/claude /root/.cache/horus/claude-install.sh
-          curl --connect-timeout 15 --max-time 300 -fsSL https://claude.ai/install.sh -o /root/.cache/horus/claude-install.sh || return 1
+          curl --connect-timeout 15 --max-time 300 -fsSL https://claude.ai/install.sh -o /root/.cache/horus/claude-install.sh || return ${'$'}?
           # Where claude.ai is blocked it can answer with a web page, and
           # bash would print its HTML as errors.
           if [ "${'$'}(head -c 2 /root/.cache/horus/claude-install.sh)" != '#!' ]; then

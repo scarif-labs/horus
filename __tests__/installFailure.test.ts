@@ -1,4 +1,6 @@
-import {classifyInstallFailure, cleanInstallLog, installFailureCopy} from '../src/terminal/installFailure';
+import {classifyInstallFailure, cleanInstallLog, installFailureCopy, installFailureDetails, killedBySystem, provisioningInstallFailure} from '../src/terminal/installFailure';
+import {installFailureIssueUrl} from '../src/terminal/InstallFailedOverlay';
+import {BACKGROUND_START_BLOCKED} from '../src/terminal/provisioningDiagnostics';
 
 describe('installFailure', () => {
   test('trusts Android about being offline, then reads the log', () => {
@@ -33,5 +35,48 @@ describe('installFailure', () => {
     expect(installFailureCopy({kind: 'network'}, 'codex').advice).toContain('Settings › Downloads');
     expect(installFailureCopy({kind: 'network'}, 'claude').advice).not.toContain('mirror');
     expect(installFailureCopy({kind: 'offline'}, 'opencode')).toEqual(expect.objectContaining({title: 'Couldn’t install OpenCode', reason: 'Your phone is offline.'}));
+  });
+
+  test('reads exit 137 or SIGKILL as Android killing the install', () => {
+    expect(killedBySystem({exitCode: 137})).toBe(true);
+    expect(killedBySystem({commandExitCode: 137})).toBe(true);
+    expect(killedBySystem({signal: 'sigkill'})).toBe(true);
+    expect(killedBySystem({exitCode: 1, signal: 'sigterm'})).toBe(false);
+    expect(classifyInstallFailure('', 'apk_failed', true, true)).toBe('killed');
+    expect(classifyInstallFailure('', 'apk_failed', false, true)).toBe('offline');
+
+    // #286: tools install from onboarding, apk stage, process exit 137.
+    const failure = provisioningInstallFailure('toolchain_install_failed', {outcome: 'failed', stage: 'apk', exitCode: 137, log: ''});
+    expect(failure.kind).toBe('killed');
+    expect(installFailureCopy(failure, 'shell')).toEqual(expect.objectContaining({reason: 'Android stopped the installer.', advice: expect.stringContaining('Disable child process restrictions')}));
+    expect(decodeURIComponent(installFailureIssueUrl('shell', failure, {appVersion: '1.2.2', androidVersion: '36'}))).toContain('- Reason: killed');
+
+    // Horus's own timeout or cancel is not Android's doing.
+    expect(provisioningInstallFailure(undefined, {outcome: 'timed_out', exitCode: 137, log: ''}).kind).toBe('unknown');
+    expect(provisioningInstallFailure(undefined, {outcome: 'cancelled', exitCode: 137, log: ''}).kind).toBe('unknown');
+
+    // Foreground PTY signal deaths preserve the safe signal name in reports.
+    const signaled = {kind: 'killed' as const, diagnostics: {outcome: 'failed' as const, stage: 'apk', signal: 'sigkill', log: ''}};
+    expect(installFailureDetails(signaled)).toContain('Process signal: sigkill');
+    expect(installFailureDetails({kind: 'unknown', diagnostics: {outcome: 'failed', signal: 'not_a_signal', log: ''}})).not.toContain('Process signal:');
+  });
+
+  test('classifies blocked installer pages, Debian DNS errors, OOM, and background-start blocks', () => {
+    expect(classifyInstallFailure('The download returned a web page instead of an installer.', 'claude_failed', true)).toBe('blocked');
+    expect(installFailureCopy({kind: 'blocked'}, 'claude')).toEqual(expect.objectContaining({
+      reason: 'The installer download was blocked.',
+      advice: expect.stringContaining('not be available in your country'),
+    }));
+    expect(decodeURIComponent(installFailureIssueUrl('claude', {kind: 'blocked'}, {appVersion: '1.2.2', androidVersion: '35'}))).toContain('- Reason: blocked');
+
+    expect(classifyInstallFailure("Temporary failure resolving 'deb.debian.org'", 'apk_failed', true)).toBe('network');
+    expect(classifyInstallFailure('The installer ran out of memory.', 'codex_failed', true)).toBe('killed');
+
+    const bgBlocked = provisioningInstallFailure('internal_error', {outcome: 'not_started', log: BACKGROUND_START_BLOCKED});
+    expect(installFailureCopy(bgBlocked, 'shell')).toEqual(expect.objectContaining({
+      reason: BACKGROUND_START_BLOCKED,
+      advice: expect.stringContaining('Keep Horus open on screen'),
+    }));
+    expect(installFailureDetails(bgBlocked)).toContain(BACKGROUND_START_BLOCKED);
   });
 });

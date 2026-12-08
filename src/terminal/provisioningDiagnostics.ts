@@ -2,12 +2,15 @@
 export const MAX_DIAGNOSTIC_LOG_CHARS = 4096;
 export const EMPTY_DIAGNOSTICS = 'No diagnostic output was captured.';
 export const OMITTED_DIAGNOSTICS = 'Installer output was omitted because it contained no recognized safe diagnostic message.';
+export const BACKGROUND_START_BLOCKED = 'Android blocked starting the installer in the background.';
 export const PROVISIONING_STAGES = ['start', 'apk', 'apk_failed', 'base_ready', 'github', 'github_failed', 'claude', 'claude_failed', 'codex', 'codex_failed', 'opencode', 'opencode_failed', 'normalize', 'normalize_failed', 'verify', 'verify_failed', 'ready'] as const;
 export const PROVISIONING_OUTCOMES = ['failed', 'timed_out', 'cancelled', 'spawn_failed', 'not_started', 'incomplete'] as const;
+export const PROVISIONING_SIGNALS = ['sighup', 'sigint', 'sigquit', 'sigill', 'sigabrt', 'sigbus', 'sigkill', 'sigusr1', 'sigsegv', 'sigusr2', 'sigpipe', 'sigterm', 'sigxcpu', 'sigxfsz', 'sigsys'] as const;
 export type ProvisioningDiagnostics = Readonly<{
   outcome: typeof PROVISIONING_OUTCOMES[number];
   stage?: string;
   exitCode?: number;
+  signal?: string;
   commandExitCode?: number;
   log: string;
 }>;
@@ -15,6 +18,10 @@ const RULES: ReadonlyArray<readonly [string, string]> = [
   [
     "no space left on device|ENOSPC",
     "No space left on device."
+  ],
+  [
+    "out of memory|cannot allocate memory|ENOMEM|JavaScript heap out of memory",
+    "The installer ran out of memory."
   ],
   [
     "could not get lock|unable to (acquire.*lock|lock database)|failed to open apk database",
@@ -29,23 +36,23 @@ const RULES: ReadonlyArray<readonly [string, string]> = [
     "Permission denied while installing packages."
   ],
   [
-    "failed to (extract|commit)|operation not permitted|too many links|function not implemented|read-only file system|cross-device link|I/O error|EPERM|EMLINK|EXDEV|EROFS",
+    "failed to (extract|commit)|operation not permitted|too many links|function not implemented|read-only file system|cross-device link|I/O error|failure writing output|curl: \\(23\\)|EPERM|EMLINK|EXDEV|EROFS",
     "Writing package files to the phone's storage failed."
   ],
   [
-    "could not resolve|ENOTFOUND|EAI_AGAIN|DNS:",
+    "could not resolve|temporary failure resolving|temporary failure (in name )?resolution|ENOTFOUND|EAI_AGAIN|EAI_NONAME|DNS:",
     "Could not resolve a download host."
   ],
   [
-    "TLS:|SSL certificate|certificate verify failed|certificate not trusted",
+    "TLS:|SSL certificate|certificate verify failed|certificate not trusted|certificate has expired|not yet valid|UNABLE_TO_VERIFY_LEAF_SIGNATURE|SELF_SIGNED_CERT|ERR_TLS_|curl: \\(35\\)",
     "The secure download connection failed (TLS)."
   ],
   [
-    "timed out|ETIMEDOUT",
+    "timed out|ETIMEDOUT|curl: \\(28\\)",
     "A download connection timed out."
   ],
   [
-    "ENETUNREACH|ECONN|EHOSTUNREACH|failed to fetch|unable to fetch|fetch failed|network is unreachable|network unreachable|host is unreachable|connection refused|connection reset",
+    "ENETUNREACH|ECONN|EHOSTUNREACH|failed to fetch|unable to fetch|fetch failed|network is unreachable|network unreachable|host is unreachable|connection refused|connection reset|socket hang up|network socket disconnected|curl: \\((7|52|56)\\)",
     "Network is unreachable while downloading packages."
   ],
   [
@@ -65,12 +72,16 @@ const RULES: ReadonlyArray<readonly [string, string]> = [
     "The download server returned an HTTP error."
   ],
   [
-    "BAD signature|UNTRUSTED signature|integrity error|BAD archive|BAD checksum|format is invalid|unexpected end of file",
+    "BAD signature|UNTRUSTED signature|integrity error|integrity check failed|EINTEGRITY|BAD archive|BAD checksum|failed its checksum|hash sum mismatch|checksum mismatch|format is invalid|unexpected end of file",
     "A downloaded package was damaged or failed its signature check."
   ],
   [
-    "unable to select packages|could not find a repo|no such package|index not found",
+    "unable to select packages|unable to locate package|has no installation candidate|could not find a repo|no such package|index not found|E404",
     "A required package is missing from the package list."
+  ],
+  [
+    "unmet dependencies|broken packages|unsatisfiable constraints|conflicts with",
+    "Package dependencies could not be resolved."
   ],
   [
     "command not found|no such file or directory",
@@ -82,7 +93,7 @@ const RULES: ReadonlyArray<readonly [string, string]> = [
   ]
 ];
 const rules = RULES.map(([pattern, summary]) => [new RegExp(pattern, 'i'), summary] as const);
-const safe = new Set([...RULES.map(([, summary]) => summary), EMPTY_DIAGNOSTICS, OMITTED_DIAGNOSTICS]);
+const safe = new Set([...RULES.map(([, summary]) => summary), EMPTY_DIAGNOSTICS, OMITTED_DIAGNOSTICS, BACKGROUND_START_BLOCKED]);
 
 /** Limits work, drops oversized lines whole and exports no raw values, even unknown secret formats. */
 export function sanitizeProvisionLog(raw: string | undefined): string {
@@ -107,19 +118,26 @@ export function safeProvisionStage(stage: unknown): string | undefined {
 export function safeExitCode(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 255 ? value : undefined;
 }
+export function safeExitSignal(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.toLowerCase();
+  return (PROVISIONING_SIGNALS as readonly string[]).includes(normalized) ? normalized : undefined;
+}
 
 /** Validate optional wire fields before the UI can retain them; old native replies remain supported. */
-export function readProvisionDiagnostics(value: Readonly<{outcome?: unknown; stage?: unknown; exitCode?: unknown; commandExitCode?: unknown; log?: unknown}>): ProvisioningDiagnostics | undefined {
-  if (value.outcome === undefined && value.stage === undefined && value.exitCode === undefined && value.commandExitCode === undefined && value.log === undefined) return undefined;
+export function readProvisionDiagnostics(value: Readonly<{outcome?: unknown; stage?: unknown; exitCode?: unknown; signal?: unknown; commandExitCode?: unknown; log?: unknown}>): ProvisioningDiagnostics | undefined {
+  if (value.outcome === undefined && value.stage === undefined && value.exitCode === undefined && value.signal === undefined && value.commandExitCode === undefined && value.log === undefined) return undefined;
   if (typeof value.outcome !== 'string' || !(PROVISIONING_OUTCOMES as readonly string[]).includes(value.outcome) ||
       (value.log !== undefined && (typeof value.log !== 'string' || value.log.length > MAX_DIAGNOSTIC_LOG_CHARS)) ||
       (value.stage !== undefined && safeProvisionStage(value.stage) === undefined) ||
       (value.exitCode !== undefined && safeExitCode(value.exitCode) === undefined) ||
+      (value.signal !== undefined && safeExitSignal(value.signal) === undefined) ||
       (value.commandExitCode !== undefined && safeExitCode(value.commandExitCode) === undefined)) return undefined;
   return {
     outcome: value.outcome as ProvisioningDiagnostics['outcome'],
     ...(value.stage === undefined ? {} : {stage: safeProvisionStage(value.stage)}),
     ...(value.exitCode === undefined ? {} : {exitCode: safeExitCode(value.exitCode)}),
+    ...(value.signal === undefined ? {} : {signal: safeExitSignal(value.signal)}),
     ...(value.commandExitCode === undefined ? {} : {commandExitCode: safeExitCode(value.commandExitCode)}),
     log: sanitizeProvisionLog(value.log as string | undefined),
   };
