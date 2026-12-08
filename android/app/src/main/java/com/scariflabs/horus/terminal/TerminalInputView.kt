@@ -7,6 +7,8 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.graphics.Rect
 import android.os.Build
+import android.view.InputDevice
+import android.view.KeyCharacterMap
 import android.view.View
 import android.view.KeyEvent
 import com.facebook.react.uimanager.PointerEvents
@@ -55,6 +57,16 @@ private class ModifiersConsumedEvent(surfaceId: Int, viewTag: Int) : Event<Modif
 
   companion object {
     const val EVENT_NAME = "topModifiersConsumed"
+  }
+}
+
+private class SearchRequestedEvent(surfaceId: Int, viewTag: Int) : Event<SearchRequestedEvent>(surfaceId, viewTag) {
+  override fun getEventName(): String = EVENT_NAME
+
+  override fun getEventData(): WritableMap = Arguments.createMap()
+
+  companion object {
+    const val EVENT_NAME = "topSearchRequested"
   }
 }
 
@@ -284,12 +296,160 @@ class TerminalInputView(context: ThemedReactContext) : EditText(context), ReactP
     requestAutoFocusIfReady()
   }
 
+  override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+    val action = if (event.repeatCount > 0) TerminalHardwareKeys.ACTION_REPEAT else TerminalHardwareKeys.ACTION_PRESS
+    return sendHardwareKey(event, action) || super.onKeyDown(keyCode, event)
+  }
+
+  override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+    sendHardwareKey(event, TerminalHardwareKeys.ACTION_RELEASE) || super.onKeyUp(keyCode, event)
+
+  /**
+   * Keys from a physical keyboard skip the editor and go through the
+   * terminal's key encoder, so arrows, Esc, F-keys, Ctrl/Alt combinations
+   * and Shift+Enter reach the app the way it asked for them. Ctrl+Shift+V
+   * pastes. The on-screen keyboard keeps the editor path for swipe typing
+   * and suggestions.
+   */
+  private fun sendHardwareKey(event: KeyEvent, action: Int): Boolean {
+    if (!terminalEnabled || !isHardwareKey(event)) return false
+    val id = sessionId ?: return false
+    val pressed = action != TerminalHardwareKeys.ACTION_RELEASE
+    if (event.keyCode == KeyEvent.KEYCODE_V && event.isCtrlPressed && event.isShiftPressed) {
+      if (pressed) pasteClipboard(id)
+      return true
+    }
+    if (event.keyCode == KeyEvent.KEYCODE_F && event.isCtrlPressed && event.isShiftPressed) {
+      if (pressed) emitSearchRequested()
+      return true
+    }
+    if (event.keyCode == KeyEvent.KEYCODE_C && event.isCtrlPressed && event.isShiftPressed) {
+      val engine = NativeTerminalEngineRegistry.get(id)
+      val selected = engine?.selectionText()
+      if (!selected.isNullOrEmpty()) {
+        if (pressed) {
+          copyClipboard(selected)
+          engine.clearSelection()
+        }
+        return true
+      }
+    }
+    if ((event.keyCode == KeyEvent.KEYCODE_PAGE_UP || event.keyCode == KeyEvent.KEYCODE_PAGE_DOWN) &&
+      event.isShiftPressed && !event.isCtrlPressed && !event.isAltPressed
+    ) {
+      if (pressed) {
+        NativeTerminalEngineRegistry.get(id)
+          ?.requestHalfPageScroll(if (event.keyCode == KeyEvent.KEYCODE_PAGE_UP) -1 else 1)
+      }
+      return true
+    }
+    val typedMeta = event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK or KeyEvent.META_META_MASK).inv()
+    val key = TerminalHardwareKeys.key(event.keyCode, event.metaState, event.getUnicodeChar(typedMeta), event.getUnicodeChar(0)) ?: return false
+    val engine = NativeTerminalEngineRegistry.get(id) ?: return false
+    // The key bar's one-shot CTRL/ALT apply to the next physical key too.
+    var mods = key.mods
+    if (pressed && ctrlActive) mods = mods or TerminalHardwareKeys.MOD_CTRL
+    if (pressed && altActive) mods = mods or TerminalHardwareKeys.MOD_ALT
+    val bytes = engine.withNativeHandle { h ->
+      TerminalPtyJni.nativeEngineEncodeKeyEvent(h, key.key, mods, key.consumedMods, key.unshifted, action, key.text)
+    }
+    if (pressed) {
+      if (mods != key.mods) releaseModifiers()
+      // The shell's line no longer matches what the editor last sent.
+      clearSilently()
+    }
+    if (bytes != null && bytes.isNotEmpty()) NativeTerminalEngineRegistry.writeInput(id, bytes, userInput = pressed)
+    return true
+  }
+
+  private fun isHardwareKey(event: KeyEvent): Boolean =
+    event.deviceId != KeyCharacterMap.VIRTUAL_KEYBOARD &&
+      event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0 &&
+      event.isFromSource(InputDevice.SOURCE_KEYBOARD)
+
+  private fun emitSearchRequested() {
+    if (id == NO_ID) return
+    val reactContext = context as? ThemedReactContext ?: return
+    UIManagerHelper.getEventDispatcher(reactContext)?.dispatchEvent(
+      SearchRequestedEvent(UIManagerHelper.getSurfaceId(this), id),
+    )
+  }
+
+  private fun copyClipboard(text: String) {
+    runCatching {
+      val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
+      clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Terminal", text))
+    }
+  }
+
+  /**
+   * Encodes an on-screen toolbar key (arrows, Esc, Tab, Return) through
+   * libghostty's key encoder so DECCKM application cursor keys and the Kitty
+   * keyboard protocol work identically to a physical keyboard.
+   */
+  fun sendEncodedToolbarKey(keyName: String, ctrl: Boolean, alt: Boolean) {
+    if (!terminalEnabled) return
+    val id = sessionId ?: return
+    val keyCode = when (keyName) {
+      "up" -> KeyEvent.KEYCODE_DPAD_UP
+      "down" -> KeyEvent.KEYCODE_DPAD_DOWN
+      "left" -> KeyEvent.KEYCODE_DPAD_LEFT
+      "right" -> KeyEvent.KEYCODE_DPAD_RIGHT
+      "esc" -> KeyEvent.KEYCODE_ESCAPE
+      "tab" -> KeyEvent.KEYCODE_TAB
+      "enter" -> KeyEvent.KEYCODE_ENTER
+      else -> return
+    }
+    val ghosttyKey = TerminalHardwareKeys.ghosttyKey(keyCode)
+    var mods = 0
+    if (ctrl) mods = mods or TerminalHardwareKeys.MOD_CTRL
+    if (alt) mods = mods or TerminalHardwareKeys.MOD_ALT
+    val engine = NativeTerminalEngineRegistry.get(id)
+    val bytes = engine?.withNativeHandle { h ->
+      TerminalPtyJni.nativeEngineEncodeKeyEvent(h, ghosttyKey, mods, 0, 0, TerminalHardwareKeys.ACTION_PRESS, null)
+    } ?: fallbackToolbarKeyBytes(keyName, ctrl, alt)
+    clearSilently()
+    if (bytes != null && bytes.isNotEmpty()) {
+      NativeTerminalEngineRegistry.writeInput(id, bytes, userInput = true)
+    }
+  }
+
+  private fun fallbackToolbarKeyBytes(keyName: String, ctrl: Boolean, alt: Boolean): ByteArray? {
+    val modifier = (if (ctrl) 4 else 0) + (if (alt) 2 else 0)
+    val seq = when (keyName) {
+      "up" -> if (modifier == 0) "\u001b[A" else "\u001b[1;${modifier + 1}A"
+      "down" -> if (modifier == 0) "\u001b[B" else "\u001b[1;${modifier + 1}B"
+      "right" -> if (modifier == 0) "\u001b[C" else "\u001b[1;${modifier + 1}C"
+      "left" -> if (modifier == 0) "\u001b[D" else "\u001b[1;${modifier + 1}D"
+      "esc" -> "\u001b"
+      "tab" -> "\t"
+      "enter" -> if (alt) "\u001b\r" else "\r"
+      else -> return null
+    }
+    return seq.toByteArray(StandardCharsets.UTF_8)
+  }
+
+  private fun pasteClipboard(id: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
+    val text = runCatching { clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
+    if (text.isNullOrEmpty()) return
+    val engine = NativeTerminalEngineRegistry.get(id) ?: return
+    val bytes = engine.withNativeHandle { h -> TerminalPtyJni.nativeEngineEncodePaste(h, text) } ?: return
+    if (bytes.isNotEmpty()) NativeTerminalEngineRegistry.writeInput(id, bytes)
+  }
+
   // The editor is invisible and only ever focused from code (a tap on the
   // terminal calls focus()). React Native picks touch targets itself and
   // ignores the JS pointerEvents prop on a custom native view, so declare it
   // here; otherwise this strip near the bottom of the screen swallows taps
   // meant for buttons drawn over it.
   override val pointerEvents: PointerEvents = PointerEvents.NONE
+
+  // Android's own touch dispatch ignores that, and this strip sits over the
+  // bottom of the terminal: pass every touch through to the canvas below, so
+  // a tap there neither opens the keyboard nor misses the terminal.
+  @android.annotation.SuppressLint("ClickableViewAccessibility")
+  override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean = false
 
   override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
     super.onFocusChanged(focused, direction, previouslyFocusedRect)

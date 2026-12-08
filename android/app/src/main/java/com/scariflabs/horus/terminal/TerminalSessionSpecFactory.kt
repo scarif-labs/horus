@@ -39,6 +39,7 @@ class TerminalSessionSpecFactory(
     locateProotRuntimeUncached()
   }
   private val downloadSourceSettings = DownloadSourceSettings.forStorageRoot(context.filesDir)
+  private val sessionSettings = TerminalSessionSettings(File(paths.base, "settings/session-settings.json"))
   private val store = DistroStoreCore(
     paths = paths,
     downloader = HttpArchiveDownloader(),
@@ -99,6 +100,7 @@ class TerminalSessionSpecFactory(
         dnsServersProvider = ::activeDnsServers,
         dnsRedirectPort = guestDnsPort(),
         downloadSources = downloadSourceSettings.read(),
+        zshTheme = sessionSettings.readZshTheme(),
       )
       val launch = if (toolchainTarget == null) {
         launcher.interactiveShellLaunchSpec(
@@ -182,6 +184,7 @@ class TerminalSessionSpecFactory(
         dnsServersProvider = ::activeDnsServers,
         dnsRedirectPort = guestDnsPort(),
         downloadSources = downloadSourceSettings.read(),
+        zshTheme = sessionSettings.readZshTheme(),
       )
       if (launcher.hasProvisionedToolchain(rootfsDir, guestHomeDir, target)) {
         ProvisionBuildOutcome.Ready(target)
@@ -229,6 +232,7 @@ class TerminalSessionSpecFactory(
         dnsServersProvider = ::activeDnsServers,
         dnsRedirectPort = guestDnsPort(),
         downloadSources = downloadSourceSettings.read(),
+        zshTheme = sessionSettings.readZshTheme(),
       )
       val guestHomeDir = activeGuestHome(null)
       // The active user's home may postdate the pairing; give it the paired keys.

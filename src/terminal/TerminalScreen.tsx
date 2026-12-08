@@ -3,6 +3,7 @@ import {
   AppState,
   Alert,
   BackHandler,
+  findNodeHandle,
   Keyboard,
   KeyboardAvoidingView,
   PermissionsAndroid,
@@ -12,6 +13,8 @@ import {
   StatusBar,
   Text,
   TextInput,
+  UIManager,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import {UI_FONT_FAMILY} from '../ui/typography';
@@ -28,7 +31,8 @@ import {
   type TerminalSessionExitView,
 } from './session/sessionClient';
 import {TerminalCellBuffer, terminalSize, TERMINAL_BACKGROUND, type TerminalFrame, type TerminalSize} from './terminalBuffer';
-import {TerminalGrid, TERMINAL_CELL_HEIGHT, type NativeScreenState} from './TerminalGrid';
+import {TerminalGrid, TERMINAL_CELL_HEIGHT, TERMINAL_FONT_SIZE, type NativeScreenState} from './TerminalGrid';
+import type {NativeTerminalFontScale, NativeTerminalSearchState} from '../native/NativeTerminalCanvas';
 import {terminalMouseWheelSequence, type TerminalMouseWheel} from './terminalMouse';
 import {
   installRootfs,
@@ -190,11 +194,17 @@ function hasVisibleTerminalContent(frame: TerminalFrame): boolean {
 type TerminalHeaderProps = Readonly<{
   onBack?: () => void;
   onHome?: () => void;
+  onOpenSearch?: () => void;
 }>;
 
-const TerminalHeader = React.memo(function TerminalHeaderView({onBack, onHome}: TerminalHeaderProps): React.JSX.Element {
+const TerminalHeader = React.memo(function TerminalHeaderView({onBack, onHome, onOpenSearch}: TerminalHeaderProps): React.JSX.Element {
   return (
     <View pointerEvents="box-none" style={styles.floatingHeader} testID="terminal-floating-header">
+      {onOpenSearch !== undefined ? (
+        <Pressable accessibilityLabel="Search terminal scrollback" accessibilityRole="button" onPress={onOpenSearch} style={styles.floatingSearchButton} testID="terminal-search-open">
+          <Text style={styles.floatingSearchText}>FIND</Text>
+        </Pressable>
+      ) : null}
       {(onHome ?? onBack) !== undefined ? (
         <Pressable accessibilityLabel="Back to home" accessibilityRole="button" onPress={onHome ?? onBack} style={styles.floatingGroup} testID="terminal-home">
           <BrandMark accessible={false} size={28} />
@@ -212,9 +222,21 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const pendingViewportRef = React.useRef<TerminalViewport | undefined>(undefined);
   const viewportTimerRef = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [cellWidth, setCellWidth] = React.useState(8);
+  const [cellHeight, setCellHeight] = React.useState(TERMINAL_CELL_HEIGHT);
+  const [fontSize, setFontSize] = React.useState(TERMINAL_FONT_SIZE);
   const [cellWidthMeasured, setCellWidthMeasured] = React.useState(false);
+  const userScaledFontRef = React.useRef(false);
   const measureCellWidth = React.useCallback((width: number) => {
-    setCellWidth(width);
+    if (!userScaledFontRef.current) setCellWidth(width);
+    setCellWidthMeasured(true);
+  }, []);
+  const handleFontScale = React.useCallback((scale: NativeTerminalFontScale) => {
+    if (!Number.isFinite(scale.fontSize) || !Number.isFinite(scale.cellWidth) || !Number.isFinite(scale.cellHeight)) return;
+    if (scale.fontSize <= 0 || scale.cellWidth <= 0 || scale.cellHeight <= 0) return;
+    userScaledFontRef.current = true;
+    setFontSize(scale.fontSize);
+    setCellWidth(scale.cellWidth);
+    setCellHeight(scale.cellHeight);
     setCellWidthMeasured(true);
   }, []);
   // A new session starts at the measured size: an app like Claude Code draws
@@ -240,8 +262,10 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const keyboardVisibleRef = React.useRef(keyboardVisible);
   const lastExpandedViewportRef = React.useRef<TerminalViewport | undefined>(undefined);
   const [transcriptPagerOpen, setTranscriptPagerOpen] = React.useState(false);
+  useWindowDimensions();
+  const topInset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0;
   const size = terminalSize(
-    viewport.height > 0 ? viewport.height / TERMINAL_CELL_HEIGHT : TERMINAL_SESSION_DEFAULT_ROWS,
+    viewport.height > 0 ? viewport.height / cellHeight : TERMINAL_SESSION_DEFAULT_ROWS,
     viewport.width > 0 ? viewport.width / cellWidth : TERMINAL_SESSION_DEFAULT_COLUMNS,
   );
   const sizeRef = React.useRef(size);
@@ -281,6 +305,10 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const installLogRef = React.useRef('');
   const [installLogVisible, setInstallLogVisible] = React.useState(false);
   const [nativeScreen, setNativeScreen] = React.useState<NativeScreenState>({hasContent: false, alternate: false, mouseTracking: false});
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [searchState, setSearchState] = React.useState<NativeTerminalSearchState>({active: false, total: 0, index: -1});
+  const [searchStepRequest, setSearchStepRequest] = React.useState<Readonly<{seq: number; older: boolean}> | undefined>(undefined);
   const [copyTextOpen, setCopyTextOpen] = React.useState(false);
   const [copyTextSnapshot, setCopyTextSnapshot] = React.useState<TerminalTextSnapshot | undefined>();
   const [copyTextUnavailable, setCopyTextUnavailable] = React.useState(false);
@@ -333,11 +361,14 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
 
   const commitViewport = React.useCallback((nextViewport: TerminalViewport) => {
     const expanded = lastExpandedViewportRef.current;
+    if (expanded !== undefined && nextViewport.width !== expanded.width) {
+      lastExpandedViewportRef.current = undefined;
+    }
     // Keep the largest hidden-keyboard viewport. Android can dispatch the
     // shrinking layout before keyboardDidShow, so a low intermediate height
     // must not replace the geometry we need to restore on keyboardDidHide.
     if (!keyboardVisibleRef.current &&
-      (expanded === undefined || nextViewport.height >= expanded.height || nextViewport.width !== expanded.width)) {
+      (lastExpandedViewportRef.current === undefined || nextViewport.height >= (lastExpandedViewportRef.current?.height ?? 0))) {
       lastExpandedViewportRef.current = nextViewport;
     }
     const previous = viewportRef.current;
@@ -348,6 +379,9 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
 
   const scheduleViewportCommit = React.useCallback((nextViewport: TerminalViewport) => {
     pendingViewportRef.current = nextViewport;
+    if (lastExpandedViewportRef.current !== undefined && nextViewport.width !== lastExpandedViewportRef.current.width) {
+      lastExpandedViewportRef.current = undefined;
+    }
     if (viewportRef.current.width === 0 || viewportRef.current.height === 0) {
       pendingViewportRef.current = undefined;
       commitViewport(nextViewport);
@@ -527,7 +561,10 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
       keyboardVisibleRef.current = false;
       setKeyboardVisible(false);
       const expanded = lastExpandedViewportRef.current;
-      if (expanded !== undefined) scheduleViewportCommit(expanded);
+      const currentWidth = viewportRef.current.width;
+      if (expanded !== undefined && (currentWidth <= 0 || expanded.width === currentWidth)) {
+        scheduleViewportCommit(expanded);
+      }
     });
     return () => {
       showSubscription.remove();
@@ -810,6 +847,9 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     setInstallDownload(undefined);
     setInstallLogVisible(false);
     setNativeScreen({hasContent: false, alternate: false, mouseTracking: false});
+    setSearchOpen(false);
+    setSearchQuery('');
+    setSearchState({active: false, total: 0, index: -1});
     setCopyTextOpen(false);
     setCopyTextSnapshot(undefined);
     setCopyTextUnavailable(false);
@@ -931,6 +971,26 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const alternateScreen = nativeHarness ? nativeScreen.alternate : frame?.alternate === true;
   const mouseTracking = nativeHarness ? nativeScreen.mouseTracking : (frame?.mouseTrackingMode ?? 'none') !== 'none';
   const tuiMouseReporting = alternateScreen && mouseTracking;
+  const openSearch = React.useCallback(() => {
+    if (!running || nativeSessionId === undefined) return;
+    setSearchOpen(true);
+  }, [nativeSessionId, running]);
+  const closeSearch = React.useCallback(() => {
+    setSearchOpen(false);
+    setSearchQuery('');
+    setSearchState({active: false, total: 0, index: -1});
+  }, []);
+  const stepSearch = React.useCallback((older: boolean) => {
+    setSearchStepRequest(current => ({seq: (current?.seq ?? 0) >= Number.MAX_SAFE_INTEGER ? 1 : (current?.seq ?? 0) + 1, older}));
+  }, []);
+  React.useEffect(() => {
+    if (!searchOpen) return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeSearch();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [closeSearch, searchOpen]);
   const closeCopyText = React.useCallback(() => {
     copyTextRequestRef.current += 1;
     setCopyTextOpen(false);
@@ -1013,27 +1073,51 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     });
   }, [keyboardVisible, nativeTerminalInput, running]);
 
+  const sendEncodedNativeKey = React.useCallback((keyName: string, ctrl: boolean, alt: boolean): boolean => {
+    if (!nativeTerminalInput || nativeSessionId === undefined) return false;
+    const node = nativeTerminalInputRef.current;
+    if (node === null) return false;
+    const handle = findNodeHandle(node);
+    if (handle == null) return false;
+    UIManager.dispatchViewManagerCommand(handle, 'sendEncodedKey' as unknown as number, [keyName, ctrl, alt]);
+    return true;
+  }, [nativeSessionId, nativeTerminalInput]);
+
   const sendTerminalKey = React.useCallback((value: string, applyModifiers = true) => {
     clearKeyboardInput();
+    if (value === '\t' && sendEncodedNativeKey('tab', applyModifiers && ctrlActive, applyModifiers && altActive)) {
+      releaseModifiers();
+      return;
+    }
     void write(applyModifiers ? applyOneShotModifiers(value, ctrlActive, altActive, ctrlLocked, altLocked) : value);
     releaseModifiers();
-  }, [altActive, altLocked, clearKeyboardInput, ctrlActive, ctrlLocked, releaseModifiers, write]);
+  }, [altActive, altLocked, clearKeyboardInput, ctrlActive, ctrlLocked, releaseModifiers, sendEncodedNativeKey, write]);
 
   const sendEscape = React.useCallback(() => {
     if (toolchain === 'codex' && transcriptPagerOpen) {
       clearKeyboardInput();
       setTranscriptPagerOpen(false);
-      void write('\u001b');
+      if (!sendEncodedNativeKey('esc', false, false)) void write('\u001b');
+      return;
+    }
+    clearKeyboardInput();
+    if (sendEncodedNativeKey('esc', ctrlActive, altActive)) {
+      releaseModifiers();
       return;
     }
     sendTerminalKey('\u001b');
-  }, [clearKeyboardInput, sendTerminalKey, toolchain, transcriptPagerOpen, write]);
+  }, [altActive, clearKeyboardInput, ctrlActive, releaseModifiers, sendEncodedNativeKey, sendTerminalKey, toolchain, transcriptPagerOpen, write]);
 
   const sendArrow = React.useCallback((direction: TerminalArrow) => {
     clearKeyboardInput();
+    const keyName = direction === 'A' ? 'up' : direction === 'B' ? 'down' : direction === 'C' ? 'right' : 'left';
+    if (sendEncodedNativeKey(keyName, ctrlActive, altActive)) {
+      releaseModifiers();
+      return;
+    }
     void write(arrowSequence(direction, ctrlActive, altActive));
     releaseModifiers();
-  }, [altActive, clearKeyboardInput, ctrlActive, releaseModifiers, write]);
+  }, [altActive, clearKeyboardInput, ctrlActive, releaseModifiers, sendEncodedNativeKey, write]);
 
   const pasteClipboard = React.useCallback(() => {
     clearKeyboardInput();
@@ -1134,9 +1218,13 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
 
   const submitTerminalInput = React.useCallback(() => {
     clearKeyboardInput();
+    if (sendEncodedNativeKey('enter', ctrlActive, altActive)) {
+      releaseModifiers();
+      return;
+    }
     void write(applyOneShotModifiers('\r', ctrlActive, altActive));
     releaseModifiers();
-  }, [altActive, clearKeyboardInput, ctrlActive, releaseModifiers, write]);
+  }, [altActive, clearKeyboardInput, ctrlActive, releaseModifiers, sendEncodedNativeKey, write]);
   const toggleCtrl = React.useCallback(() => {
     const now = Date.now();
     const doubleTap = now - ctrlTapAt.current <= 350;
@@ -1156,18 +1244,19 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     const requested = requestedSizeRef.current;
     if (requested?.rows === size.rows && requested.columns === size.columns) return;
     const expandedViewport = lastExpandedViewportRef.current;
-    const expandedRows = expandedViewport === undefined
+    const currentWidth = viewportRef.current.width;
+    const expandedRows = expandedViewport === undefined || (currentWidth > 0 && expandedViewport.width !== currentWidth)
       ? undefined
-      : terminalSize(expandedViewport.height / TERMINAL_CELL_HEIGHT, size.columns).rows;
+      : terminalSize(expandedViewport.height / cellHeight, size.columns).rows;
     // The Android IME changes the React viewport height, but it should not
-    // resize the PTY/native parser. A SIGWINCH here makes Codex/Claude redraw
-    // their whole screen and causes the visible prompt to jump to the top.
-    // A shell has no full-screen redraw to protect: resize it like a desktop
-    // terminal so the prompt stays above the keyboard. Neither does a
-    // full-screen (alternate-screen) app like Codex: it redraws cleanly and
-    // fits its header and composer into the space above the keyboard.
-    if (nativeHarness && toolchain !== 'shell' && !nativeScreen.alternate && expandedRows !== undefined && size.columns === requested?.columns && size.rows < expandedRows) return;
-    const nextSize = {rows: size.rows, columns: size.columns};
+    // shrink a normal-screen harness (Claude Code) to keyboard-squished height.
+    // Even when pinch-zoom changes columns while the keyboard is open, keep the
+    // expanded full-screen row count so Ink redraws against full height once.
+    const targetRows = nativeHarness && toolchain !== 'shell' && !nativeScreen.alternate && expandedRows !== undefined && size.rows < expandedRows
+      ? expandedRows
+      : size.rows;
+    if (requested?.rows === targetRows && requested.columns === size.columns) return;
+    const nextSize = {rows: targetRows, columns: size.columns};
     requestedSizeRef.current = nextSize;
     if (nativeHarness) {
       const failResize = (errorCode: string) => {
@@ -1186,7 +1275,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
       const result = await client.resizeSession(nextRequestId('resize'), activeSession, nextSize.rows, nextSize.columns);
       if (result.kind === 'error') throw new Error('terminal_resize_failed');
     });
-  }, [client, nativeHarness, nativeScreen.alternate, size.rows, size.columns, state, toolchain]);
+  }, [client, cellHeight, nativeHarness, nativeScreen.alternate, size.rows, size.columns, state, toolchain]);
 
   const startupOverlay = (state === 'starting' || state === 'running') && toolchain !== 'shell' &&
     (nativeOpenCode || (nativeSessionId !== undefined && !nativeHarnessReady) || (installReadyRef.current && !harnessFrameReady && frame?.alternate === true))
@@ -1212,21 +1301,82 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   return (
     <>
       <StatusBar barStyle="light-content" />
-      <View style={styles.safeArea} testID="terminal-screen">
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} collapsable={false} importantForAccessibility={copyTextOpen ? 'no-hide-descendants' : 'auto'} keyboardVerticalOffset={0} style={styles.keyboardRoot}>
-          <TerminalHeader onBack={onBack} onHome={onHome} />
+      <View style={[styles.safeArea, {paddingTop: topInset}]} testID="terminal-screen">
+        <KeyboardAvoidingView behavior="padding" collapsable={false} importantForAccessibility={copyTextOpen ? 'no-hide-descendants' : 'auto'} keyboardVerticalOffset={0} style={styles.keyboardRoot}>
+          {searchOpen ? null : (
+            <TerminalHeader
+              onBack={onBack}
+              onHome={onHome}
+              onOpenSearch={nativeSessionId !== undefined && running ? openSearch : undefined}
+            />
+          )}
+          {searchOpen ? (
+            <View style={styles.searchBar} testID="terminal-search-bar">
+              <TextInput
+                autoCapitalize="none"
+                autoComplete="off"
+                autoCorrect={false}
+                autoFocus
+                onChangeText={setSearchQuery}
+                onSubmitEditing={() => stepSearch(true)}
+                placeholder="Find in scrollback…"
+                placeholderTextColor={uiColors.muted}
+                returnKeyType="search"
+                selectionColor={uiColors.accent}
+                style={styles.searchInput}
+                testID="terminal-search-input"
+                value={searchQuery}
+              />
+              {searchQuery.length > 0 ? (
+                <Text style={styles.searchCount} testID="terminal-search-count">
+                  {searchState.total > 0 ? `${searchState.index + 1}/${searchState.total}` : '0/0'}
+                </Text>
+              ) : null}
+              <Pressable
+                accessibilityLabel="Previous match (older)"
+                accessibilityRole="button"
+                disabled={searchState.total === 0}
+                onPress={() => stepSearch(true)}
+                style={[styles.searchAction, searchState.total === 0 && styles.searchActionDisabled]}
+                testID="terminal-search-older">
+                <Text style={styles.searchActionText}>↑</Text>
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Next match (newer)"
+                accessibilityRole="button"
+                disabled={searchState.total === 0}
+                onPress={() => stepSearch(false)}
+                style={[styles.searchAction, searchState.total === 0 && styles.searchActionDisabled]}
+                testID="terminal-search-newer">
+                <Text style={styles.searchActionText}>↓</Text>
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Close search"
+                accessibilityRole="button"
+                onPress={closeSearch}
+                style={styles.searchAction}
+                testID="terminal-search-close">
+                <Text style={styles.searchCloseText}>✕</Text>
+              </Pressable>
+            </View>
+          ) : null}
 
-          <View onLayout={handleOutputLayout} style={styles.output}>
+          <View style={styles.output}>
             <TerminalGrid
               frame={frame}
               nativeSessionId={nativeSessionId}
-              nativeRows={requestedSizeRef.current?.rows ?? size.rows}
+              nativeRows={nativeSessionId !== undefined ? size.rows : (requestedSizeRef.current?.rows ?? size.rows)}
               nativeColumns={nativeSessionId !== undefined ? size.columns : requestedSizeRef.current?.columns ?? size.columns}
               cellWidth={cellWidth}
+              cellHeight={cellHeight}
+              fontSize={fontSize}
               running={running}
               onNativeScreenChange={setNativeScreen}
+              onFontScale={handleFontScale}
+              searchQuery={searchOpen ? searchQuery : ''}
+              searchStepRequest={searchStepRequest}
+              onSearchState={setSearchState}
               onCellWidth={measureCellWidth}
-              onTap={focusTerminalInput}
               onLinkPress={openTerminalLink}
               onSwipe={handleOutputSwipe}
               onMouseWheel={handleOutputMouseWheel}
@@ -1286,20 +1436,21 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
             <NativeTerminalInput
               ref={nativeTerminalInputRef}
               sessionId={terminalInputSessionId}
-              terminalEnabled={running && !copyTextOpen}
-              terminalAutoFocus={!copyTextOpen}
+              terminalEnabled={running && !copyTextOpen && !searchOpen}
+              terminalAutoFocus={!copyTextOpen && !searchOpen}
               ctrlActive={ctrlActive}
               altActive={altActive}
               ctrlLocked={ctrlLocked}
               altLocked={altLocked}
               onModifiersConsumed={releaseModifiers}
+              onSearchRequested={openSearch}
               keyboardShowRequest={keyboardShowRequest}
               keyboardHideRequest={keyboardHideRequest}
               lineResetRequest={keyboardLineResetRequest}
               onLayout={() => {
                 const wasLayoutReady = inputLayoutReadyRef.current;
                 inputLayoutReadyRef.current = true;
-                if (running && !copyTextOpen && !wasLayoutReady) nativeTerminalInputRef.current?.focus();
+                if (running && !copyTextOpen && !searchOpen && !wasLayoutReady) nativeTerminalInputRef.current?.focus();
               }}
               pointerEvents="none"
               style={styles.keyboardInput}
@@ -1363,7 +1514,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
           />}
         </KeyboardAvoidingView>
         {copyTextOpen ? (
-          <View accessibilityViewIsModal style={styles.copyTextOverlay} testID="terminal-copy-text-screen">
+          <View accessibilityViewIsModal style={[styles.copyTextOverlay, {top: topInset}]} testID="terminal-copy-text-screen">
             <View style={styles.copyTextHeader}>
               <Text style={styles.copyTextTitle}>TERMINAL TEXT</Text>
               <Pressable accessibilityLabel="Back to terminal" accessibilityRole="button" onPress={closeCopyText} style={styles.copyTextBack} testID="terminal-copy-text-back">
@@ -1386,11 +1537,20 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
 }
 
 const styles = StyleSheet.create({
-  safeArea: {backgroundColor: TERMINAL_BACKGROUND, flex: 1, paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0},
+  safeArea: {backgroundColor: TERMINAL_BACKGROUND, flex: 1},
   keyboardRoot: {flex: 1},
-  floatingHeader: {alignItems: 'center', flexDirection: 'row', justifyContent: 'flex-end', left: 0, paddingHorizontal: 12, position: 'absolute', right: 0, top: 8, zIndex: 10},
+  floatingHeader: {alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'flex-end', left: 0, paddingHorizontal: 12, position: 'absolute', right: 0, top: 8, zIndex: 10},
+  floatingSearchButton: {alignItems: 'center', backgroundColor: 'rgba(9, 12, 13, 0.82)', borderColor: 'rgba(48, 56, 59, 0.65)', borderRadius: 22, borderWidth: 1, height: 44, justifyContent: 'center', paddingHorizontal: 14},
+  floatingSearchText: {color: uiColors.muted, fontFamily: UI_FONT_FAMILY, fontSize: 10, fontWeight: '800', letterSpacing: 0.6},
   floatingGroup: {alignItems: 'center', borderColor: 'rgba(48, 56, 59, 0.65)', borderRadius: 22, borderWidth: 1, flexDirection: 'row', height: 44, justifyContent: 'center', paddingHorizontal: 5},
   menuArrowText: {color: uiColors.accent, fontFamily: UI_FONT_FAMILY, fontSize: 20, fontWeight: '800', includeFontPadding: false, lineHeight: 22, textAlign: 'center', width: 34},
+  searchBar: {alignItems: 'center', backgroundColor: 'rgba(20, 25, 27, 0.96)', borderColor: uiColors.border, borderRadius: 12, borderWidth: 1, elevation: 16, flexDirection: 'row', gap: 4, height: 46, left: 12, paddingHorizontal: 10, position: 'absolute', right: 12, top: 8, zIndex: 20},
+  searchInput: {color: uiColors.ink, flex: 1, fontFamily: UI_FONT_FAMILY, fontSize: 13, height: 42, paddingHorizontal: 4, paddingVertical: 0},
+  searchCount: {color: uiColors.accent, fontFamily: UI_FONT_FAMILY, fontSize: 11, fontWeight: '700', marginRight: 2},
+  searchAction: {alignItems: 'center', borderRadius: 8, height: 34, justifyContent: 'center', width: 34},
+  searchActionDisabled: {opacity: 0.35},
+  searchActionText: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 15, fontWeight: '800'},
+  searchCloseText: {color: uiColors.muted, fontFamily: UI_FONT_FAMILY, fontSize: 14, fontWeight: '800'},
   output: {backgroundColor: TERMINAL_BACKGROUND, flex: 1, overflow: 'hidden'},
   error: {color: uiColors.danger, fontFamily: UI_FONT_FAMILY, fontSize: 11, paddingHorizontal: 18, paddingTop: 8},
   logToggleRow: {alignItems: 'center', bottom: 24, elevation: 8, left: 0, position: 'absolute', right: 0, zIndex: 8},
@@ -1398,7 +1558,7 @@ const styles = StyleSheet.create({
   logToggleText: {color: uiColors.muted, fontFamily: UI_FONT_FAMILY, fontSize: 9, fontWeight: '800', letterSpacing: 0.6},
   historyNotice: {color: uiColors.muted, fontFamily: UI_FONT_FAMILY, fontSize: 11, paddingHorizontal: 18, paddingTop: 8},
   keyboardInput: {backgroundColor: 'transparent', bottom: 98, color: 'transparent', height: 34, left: 14, opacity: 0.02, padding: 0, position: 'absolute', right: 14, zIndex: 3},
-  copyTextOverlay: {backgroundColor: TERMINAL_BACKGROUND, bottom: 0, elevation: 30, left: 0, position: 'absolute', right: 0, top: Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0, zIndex: 30},
+  copyTextOverlay: {backgroundColor: TERMINAL_BACKGROUND, bottom: 0, elevation: 30, left: 0, position: 'absolute', right: 0, zIndex: 30},
   copyTextHeader: {alignItems: 'center', borderBottomColor: uiColors.border, borderBottomWidth: 1, flexDirection: 'row', justifyContent: 'space-between', minHeight: 54, paddingHorizontal: 14},
   copyTextTitle: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 11, fontWeight: '800', letterSpacing: 0.7},
   copyTextBack: {alignItems: 'center', borderColor: uiColors.border, borderRadius: 8, borderWidth: 1, justifyContent: 'center', minHeight: 36, minWidth: 66, paddingHorizontal: 10},

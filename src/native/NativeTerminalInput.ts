@@ -10,6 +10,8 @@ export type NativeTerminalInputProps = ViewProps & Readonly<{
   altLocked: boolean;
   /** The native view applied CTRL/ALT to a key and released them (one-shot). */
   onModifiersConsumed?: () => void;
+  /** Hardware keyboard Ctrl+Shift+F requested in-terminal scrollback search. */
+  onSearchRequested?: () => void;
   keyboardShowRequest: number;
   keyboardHideRequest: number;
   /** Changing it empties the editor's copy of the typed line. */

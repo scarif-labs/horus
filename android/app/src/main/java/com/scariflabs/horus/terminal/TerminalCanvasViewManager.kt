@@ -17,6 +17,11 @@ class TerminalCanvasViewManager : SimpleViewManager<TerminalCanvasView>() {
     view.setFrame(frame)
   }
 
+  @ReactProp(name = "selectionClearRequest", defaultInt = 0)
+  fun setSelectionClearRequest(view: TerminalCanvasView, value: Int) {
+    view.setSelectionClearRequest(value)
+  }
+
   @ReactProp(name = "sessionId")
   fun setSessionId(view: TerminalCanvasView, value: String?) {
     view.setNativeSessionId(value)
@@ -62,13 +67,29 @@ class TerminalCanvasViewManager : SimpleViewManager<TerminalCanvasView>() {
     view.setRunning(value)
   }
 
+  override fun receiveCommand(root: TerminalCanvasView, commandId: String, args: ReadableArray?) {
+    when (commandId) {
+      COMMAND_SEARCH_SET -> root.setSearchQuery(if (args != null && args.size() >= 1 && !args.isNull(0)) args.getString(0) else null)
+      COMMAND_SEARCH_STEP -> if (args != null && args.size() >= 1) root.stepSearch(args.getBoolean(0))
+      COMMAND_SEARCH_CLEAR -> root.setSearchQuery(null)
+    }
+  }
+
   override fun getExportedCustomDirectEventTypeConstants(): MutableMap<String, Any> =
     MapBuilder.builder<String, Any>()
-      .put("topNativeFrameMeta", MapBuilder.of("registrationName", "onNativeFrameMeta"))
+      .put(TerminalCanvasView.EVENT_FRAME_META, MapBuilder.of("registrationName", "onNativeFrameMeta"))
+      .put(TerminalCanvasView.EVENT_LINK, MapBuilder.of("registrationName", "onTerminalLink"))
+      .put(TerminalCanvasView.EVENT_TAP, MapBuilder.of("registrationName", "onTerminalTap"))
+      .put(TerminalCanvasView.EVENT_SELECTION, MapBuilder.of("registrationName", "onTerminalSelection"))
+      .put(TerminalCanvasView.EVENT_FONT_SCALE, MapBuilder.of("registrationName", "onTerminalFontScale"))
+      .put(TerminalCanvasView.EVENT_SEARCH_STATE, MapBuilder.of("registrationName", "onTerminalSearchState"))
       .build()
       .toMutableMap()
 
   companion object {
     const val REACT_CLASS = "HorusTerminalCanvas"
+    const val COMMAND_SEARCH_SET = "searchSet"
+    const val COMMAND_SEARCH_STEP = "searchStep"
+    const val COMMAND_SEARCH_CLEAR = "searchClear"
   }
 }

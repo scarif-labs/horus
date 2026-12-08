@@ -1,5 +1,6 @@
 package com.scariflabs.horus.terminal
 
+import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.common.MapBuilder
 import com.facebook.react.uimanager.SimpleViewManager
 import com.facebook.react.uimanager.ThemedReactContext
@@ -56,13 +57,24 @@ class TerminalInputViewManager : SimpleViewManager<TerminalInputView>() {
     view.setLineResetRequest(value)
   }
 
+  override fun receiveCommand(root: TerminalInputView, commandId: String, args: ReadableArray?) {
+    if (commandId == COMMAND_SEND_ENCODED_KEY && args != null && args.size() >= 3) {
+      val keyName = args.getString(0) ?: return
+      val ctrl = args.getBoolean(1)
+      val alt = args.getBoolean(2)
+      root.sendEncodedToolbarKey(keyName, ctrl, alt)
+    }
+  }
+
   override fun getExportedCustomDirectEventTypeConstants(): MutableMap<String, Any> =
     MapBuilder.builder<String, Any>()
       .put("topModifiersConsumed", MapBuilder.of("registrationName", "onModifiersConsumed"))
+      .put("topSearchRequested", MapBuilder.of("registrationName", "onSearchRequested"))
       .build()
       .toMutableMap()
 
   companion object {
     const val REACT_CLASS = "HorusTerminalInput"
+    const val COMMAND_SEND_ENCODED_KEY = "sendEncodedKey"
   }
 }
