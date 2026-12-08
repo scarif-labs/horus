@@ -98,6 +98,7 @@ class TerminalSessionSpecFactory(
         scratchDir = paths.guestTmp,
         hardlinkDir = paths.hardlinks,
         dnsServersProvider = ::activeDnsServers,
+        dnsRedirectPort = guestDnsPort(),
         downloadSources = downloadSourceSettings.read(),
         zshTheme = sessionSettings.readZshTheme(),
       )
@@ -181,6 +182,7 @@ class TerminalSessionSpecFactory(
         scratchDir = paths.guestTmp,
         hardlinkDir = paths.hardlinks,
         dnsServersProvider = ::activeDnsServers,
+        dnsRedirectPort = guestDnsPort(),
         downloadSources = downloadSourceSettings.read(),
         zshTheme = sessionSettings.readZshTheme(),
       )
@@ -228,6 +230,7 @@ class TerminalSessionSpecFactory(
         scratchDir = paths.guestTmp,
         hardlinkDir = paths.hardlinks,
         dnsServersProvider = ::activeDnsServers,
+        dnsRedirectPort = guestDnsPort(),
         downloadSources = downloadSourceSettings.read(),
         zshTheme = sessionSettings.readZshTheme(),
       )
@@ -303,6 +306,8 @@ class TerminalSessionSpecFactory(
    * the default, so sessions started on Wi-Fi keep resolving on mobile data.
    */
   fun refreshResolver(linkProperties: LinkProperties) {
+    // The forwarder follows the default network itself.
+    if (GuestDns.isActive()) return
     val rootfsDir = try {
       store.activeRootfsDir()
     } catch (_: Exception) {
@@ -318,6 +323,10 @@ class TerminalSessionSpecFactory(
     connectivity.getLinkProperties(network)?.dnsAddresses().orEmpty()
   } catch (_: RuntimeException) {
     emptyList()
+  }
+
+  private fun guestDnsPort(): Int? = GuestDns.port { error ->
+    TerminalDebugLog.record(context, "guest_dns_unavailable type=${error::class.java.simpleName}")
   }
 
   private fun LinkProperties.dnsAddresses(): List<String> =
