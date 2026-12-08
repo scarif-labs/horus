@@ -234,24 +234,25 @@ internal object NativeTerminalLinks {
     val lastCell = current.text[current.columns - 1]
     val lastFilled = (lastCell.isEmpty() && current.width[current.columns - 1].toInt() == 0) || lastCell.isNotBlank()
     if (lastFilled) return true
-    val token = trailingToken(current) ?: return false
-    if (!continuesUrl(token.last(), next.text[indent])) return false
+    var end = current.columns - 1
+    while (end >= 0 && current.text[end].isBlank()) end -= 1
+    if (end < 0) return false
+    val endCell = current.text[end]
+    if (endCell.isEmpty() || !continuesUrl(endCell[endCell.lastIndex], next.text[indent])) return false
+    var start = end
+    while (start > 0 && current.text[start - 1].isNotBlank()) start -= 1
     // The URL starts on this row, or this whole row continues one from above.
-    if (token.contains("://")) return true
-    return depth < MAX_WRAPPED_ROWS && token.length == current.columns - indentOf(current) - trailingBlanks(current) &&
+    if (rangeContainsScheme(current.text, start, end)) return true
+    return depth < MAX_WRAPPED_ROWS && start == indentOf(current) &&
       continuesToNext(lines, row - 1, depth + 1)
   }
 
-  /** The last run of non-blank cells in [line], or null for a blank row. */
-  private fun trailingToken(line: NativeTerminalEngine.FrameRow): String? {
-    var end = line.columns - 1
-    while (end >= 0 && line.text[end].isBlank()) end -= 1
-    if (end < 0) return null
-    var start = end
-    while (start > 0 && line.text[start - 1].isNotBlank()) start -= 1
-    val token = StringBuilder(end - start + 1)
-    for (column in start..end) token.append(line.text[column])
-    return token.toString()
+  /** Allocation-free check for "://" inside cells [start..end] of one row. */
+  private fun rangeContainsScheme(text: Array<String>, start: Int, end: Int): Boolean {
+    for (column in start..end - 2) {
+      if (isChar(text[column], ':') && isChar(text[column + 1], '/') && isChar(text[column + 2], '/')) return true
+    }
+    return false
   }
 
   private fun trailingBlanks(line: NativeTerminalEngine.FrameRow): Int {

@@ -74,6 +74,7 @@ class NativeTerminalViewportTest {
       val index = selected.frameRow(row)
       assertEquals(4, selected.selection!![index * 2])
       assertEquals(9, selected.selection!![index * 2 + 1])
+      assertEquals(listOf(4, row, 8, row), selected.selectionBounds?.toList())
 
       // Between words, the nearest word is taken; on a blank line, the cell.
       assertEquals(listOf(4, row, 8, row), engine.selectWord(column = 3, screenRow = row)!!.toList())
@@ -89,7 +90,8 @@ class NativeTerminalViewportTest {
 
       engine.clearSelection()
       assertNull(engine.selectionText())
-      awaitFrame(engine) { it.selection == null }
+      val cleared = awaitFrame(engine) { it.selection == null }
+      assertNull(cleared.selectionBounds)
     } finally {
       engine.close()
     }
@@ -155,6 +157,59 @@ class NativeTerminalViewportTest {
       assertEquals(-1, scrolled.cursorRow)
     } finally {
       engine.close()
+    }
+  }
+
+  @Test
+  fun colorSchemeAndXtversionQueriesAnswerNatively() {
+    val replies = StringBuilder()
+    val engine = NativeTerminalEngine("s-queries", 4, 20) { _, bytes ->
+      synchronized(replies) { replies.append(String(bytes, StandardCharsets.UTF_8)) }
+    }
+    try {
+      assertTrue(engine.enqueue(1L, "\u001b[?996n\u001b[>q".toByteArray(StandardCharsets.UTF_8)))
+      val deadline = System.nanoTime() + 5_000_000_000L
+      while (System.nanoTime() < deadline) {
+        val text = synchronized(replies) { replies.toString() }
+        if (text.contains("\u001b[?997;1n") && text.contains("Horus (libghostty-vt)")) break
+        Thread.sleep(5L)
+      }
+      val text = synchronized(replies) { replies.toString() }
+      assertTrue("expected dark scheme reply, got: $text", text.contains("\u001b[?997;1n"))
+      assertTrue("expected Horus XTVERSION reply, got: $text", text.contains("\u001bP>|Horus (libghostty-vt)\u001b\\"))
+    } finally {
+      engine.close()
+    }
+  }
+
+  @Test
+  fun cursorBlinkingColorAndSplitUtf8PropagateInFrame() {
+    val engine = NativeTerminalEngine("s-cursor-style", 4, 20) { _, _ -> }
+    try {
+      // DECSCUSR 1 = blinking block, OSC 12 sets cursor color, plus a 4-byte emoji split across chunks.
+      val rocket = "\uD83D\uDE80".toByteArray(StandardCharsets.UTF_8)
+      assertTrue(engine.enqueue(1L, "\u001b[1 q\u001b]12;#80eb12\u0007".toByteArray(StandardCharsets.UTF_8) + rocket.copyOfRange(0, 2)))
+      assertTrue(engine.enqueue(2L, rocket.copyOfRange(2, 4)))
+      val blinking = awaitFrame(engine) { it.cursorBlinking && it.cursorColor == 0xFF80EB12.toInt() && it.lines.any { row -> row.text[0] == "\uD83D\uDE80" } }
+      assertTrue(blinking.cursorBlinking)
+      assertEquals(0xFF80EB12.toInt(), blinking.cursorColor)
+
+      // DECSCUSR 2 = steady block.
+      assertTrue(engine.enqueue(3L, "\u001b[2 q".toByteArray(StandardCharsets.UTF_8)))
+      val steady = awaitFrame(engine) { !it.cursorBlinking }
+      assertFalse(steady.cursorBlinking)
+    } finally {
+      engine.close()
+    }
+  }
+
+  @Test
+  fun boxDrawingCatalogHandlesCommonTuiGlyphsAndFallsBackCleanly() {
+    for (ch in listOf('─', '━', '│', '┃', '┌', '┐', '└', '┘', '╭', '╮', '╯', '╰', '├', '┤', '┬', '┴', '┼', '═', '║', '╔', '╗', '╚', '╝', '█', '▀', '▄', '░', '▒', '▓', '▙')) {
+      assertTrue("expected native box/block drawing for $ch", TerminalBoxDrawing.canDraw(ch))
+    }
+    for (ch in listOf('A', ' ', '┄', '╱', '╲', '❯')) {
+      assertFalse("expected font fallback for $ch", TerminalBoxDrawing.canDraw(ch))
     }
   }
 

@@ -402,6 +402,10 @@ class ProotSessionLauncher(
       add("XDG_DATA_HOME=$launchHomePath/.local/share")
       add("XDG_CACHE_HOME=$launchHomePath/.cache")
       add("TERM=$term")
+      // Advertise 24-bit TrueColor and terminal identity so modern CLIs/TUIs
+      // (neovim, delta, bat, btop, chalk) enable full RGB without downgrading.
+      add("COLORTERM=truecolor")
+      add("TERM_PROGRAM=Horus")
       // The terminal opens OSC 8 hyperlinks on a tap. Without this, Node CLIs
       // (Claude Code, npm) print bare URLs that wrapping can cut in two.
       add("FORCE_HYPERLINK=1")

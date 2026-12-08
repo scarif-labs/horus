@@ -253,9 +253,9 @@ internal class NativeTerminalEngine(
     val wrapped: Boolean,
     /** Continuation follows a wide character that skipped the preceding last cell. */
     val wrapPadding: Boolean = false,
+    val hasVisibleContent: Boolean = text.any { it.isNotBlank() },
   ) {
     val columns: Int get() = text.size
-    val hasVisibleContent: Boolean = text.any { it.isNotBlank() }
     val links: IntArray = NativeTerminalLinks.detect(text, width)
   }
 
@@ -292,6 +292,11 @@ internal class NativeTerminalEngine(
     val defaultBackgroundColor: Int = DEFAULT_BACKGROUND,
     /** Mode 1007: the wheel sends arrow keys on the alternate screen. */
     val mouseAlternateScroll: Boolean = false,
+    val cursorBlinking: Boolean = false,
+    /** Explicit OSC 12 cursor ARGB color, or 0 when unset. */
+    val cursorColor: Int = 0,
+    /** Selection bounds {startX, startY, endX, endY} in screen rows, inclusive, or null. */
+    val selectionBounds: IntArray? = null,
   ) {
     /** Screen row of frame row [index]. */
     fun screenRow(index: Int): Int = viewportTop - overscanAbove + index
@@ -344,8 +349,10 @@ internal class LibghosttyTerminalBackend(
   companion object {
     private const val DEFAULT_RENDER_BUFFER_SIZE = 1024 * 1024
     private val ASCII_CELL_TEXT = Array(0x80) { it.toChar().toString() }
-    private const val NATIVE_FRAME_BATCH_NANOS = 16_000_000L
-    private const val NATIVE_FRAME_QUIET_NANOS = 3_000_000L
+    // 8ms batching keeps 120Hz displays smooth while still coalescing floods;
+    // 1.5ms quiet wait keeps interactive keystroke echo crisp.
+    private const val NATIVE_FRAME_BATCH_NANOS = 8_000_000L
+    private const val NATIVE_FRAME_QUIET_NANOS = 1_500_000L
     private const val SYNCHRONIZED_OUTPUT_TIMEOUT_NANOS = 150_000_000L
     private const val MAX_RENDER_BUFFER_GROWTHS = 4
 
@@ -355,6 +362,7 @@ internal class LibghosttyTerminalBackend(
     private const val CELL_BYTES = 12
     private const val NO_CELLS = -1
     private const val NO_SELECTION = 0xFFFF
+    private const val ROW_CLEAN = 0
     private const val HDR_COLS = 1
     private const val HDR_CURSOR_ROW = 2
     private const val HDR_CURSOR_COL = 3
@@ -371,9 +379,15 @@ internal class LibghosttyTerminalBackend(
     private const val HDR_VIEWPORT_ACTIVE = 17
     private const val HDR_HAS_SELECTION = 18
     private const val HDR_CURSOR_STYLE = 19
+    private const val HDR_CURSOR_BLINKING = 20
     private const val HDR_DEFAULT_FG = 21
     private const val HDR_DEFAULT_BG = 22
     private const val HDR_MOUSE_ALTERNATE_SCROLL = 23
+    private const val HDR_SEL_START_X = 24
+    private const val HDR_SEL_START_Y = 25
+    private const val HDR_SEL_END_X = 26
+    private const val HDR_SEL_END_Y = 27
+    private const val HDR_CURSOR_COLOR = 28
     private const val HDR_SLOTS = 32
     private const val DIRTY_FALSE = 0
   }
@@ -408,7 +422,6 @@ internal class LibghosttyTerminalBackend(
 
   private var synchronizedOutput = false
   private var synchronizedOutputStartedAt = 0L
-  private var utf8Tail = ByteArray(0)
   private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
   @Volatile private var requestedRows = rows.coerceIn(2, 250)
@@ -419,9 +432,11 @@ internal class LibghosttyTerminalBackend(
   private val header = IntArray(HDR_SLOTS)
   private val lastHeader = IntArray(HDR_SLOTS)
   private var lastHeaderValid = false
+  private val scratchUtf8 = ByteArray(256)
 
   private var normalRowCache = HashMap<RowKey, FrameRow>()
   private var alternateRowCache = HashMap<RowKey, FrameRow>()
+  private var scratchRowCache = HashMap<RowKey, FrameRow>()
 
   @Volatile private var publishedFrame: Frame
 
@@ -561,11 +576,13 @@ internal class LibghosttyTerminalBackend(
       is Command.Output -> {
         if (command.seq <= lastAppliedSeq) return
         if (command.seq != lastAppliedSeq + 1L) recoverFromOutputGap()
-        val readyBytes = prepareUtf8Bytes(command.bytes)
-        if (readyBytes.isNotEmpty()) {
-          val (reply, clip) = withHandle { h ->
-            TerminalPtyJni.nativeEngineFeed(h, readyBytes, 0, readyBytes.size) to
-              TerminalPtyJni.nativeEnginePollClipboard(h)
+        val bytes = command.bytes
+        if (bytes.isNotEmpty()) {
+          val (reply, clip, syncNow) = withHandle { h ->
+            val r = TerminalPtyJni.nativeEngineFeed(h, bytes, 0, bytes.size)
+            val c = TerminalPtyJni.nativeEnginePollClipboard(h)
+            val s = TerminalPtyJni.nativeEngineIsSynchronizedOutput(h)
+            Triple(r, c, s)
           } ?: return
           if (reply != null && reply.isNotEmpty()) {
             runCatching { inputWriter(sessionId, reply) }
@@ -573,12 +590,11 @@ internal class LibghosttyTerminalBackend(
           if (clip != null && clip.isNotEmpty()) {
             runCatching { clipboardWriter(clip) }
           }
+          if (syncNow && !synchronizedOutput) {
+            synchronizedOutputStartedAt = System.nanoTime()
+          }
+          synchronizedOutput = syncNow
         }
-        val syncNow = withHandle(TerminalPtyJni::nativeEngineIsSynchronizedOutput) ?: return
-        if (syncNow && !synchronizedOutput) {
-          synchronizedOutputStartedAt = System.nanoTime()
-        }
-        synchronizedOutput = syncNow
         lastAppliedSeq = command.seq
       }
       is Command.Resize -> resizeNow(command.rows, command.columns)
@@ -586,32 +602,10 @@ internal class LibghosttyTerminalBackend(
     }
   }
 
-  private fun prepareUtf8Bytes(bytes: ByteArray): ByteArray {
-    val merged = if (utf8Tail.isEmpty()) bytes else utf8Tail + bytes
-    var carryStart = merged.size
-    var index = merged.lastIndex
-    while (index >= 0 && isContinuation(merged[index])) index -= 1
-    if (index >= 0) {
-      val expected = when {
-        merged[index].toInt() and 0x80 == 0 -> 1
-        merged[index].toInt() and 0xe0 == 0xc0 -> 2
-        merged[index].toInt() and 0xf0 == 0xe0 -> 3
-        merged[index].toInt() and 0xf8 == 0xf0 -> 4
-        else -> 0
-      }
-      if (expected > 0 && merged.size - index < expected) carryStart = index
-    }
-    utf8Tail = merged.copyOfRange(carryStart, merged.size)
-    return if (carryStart == merged.size) merged else merged.copyOfRange(0, carryStart)
-  }
-
-  private fun isContinuation(value: Byte): Boolean = value.toInt() and 0xc0 == 0x80
-
   override fun recoverFromOutputGap() {
     val resetBytes = "\u0018\u001b[!p\u001b[m".toByteArray(StandardCharsets.UTF_8)
     withHandle { h -> TerminalPtyJni.nativeEngineFeed(h, resetBytes, 0, resetBytes.size) }
     synchronizedOutput = false
-    utf8Tail = ByteArray(0)
     normalRowCache.clear()
     alternateRowCache.clear()
     lastHeaderValid = false
@@ -683,7 +677,8 @@ internal class LibghosttyTerminalBackend(
     val isAlt = header[HDR_ALTERNATE] != 0
     val hasSelection = header[HDR_HAS_SELECTION] != 0
     val activeCache = if (isAlt) alternateRowCache else normalRowCache
-    val nextCache = HashMap<RowKey, FrameRow>(totalRows * 2)
+    val nextCache = scratchRowCache
+    nextCache.clear()
     val rowIds = LongArray(totalRows * 2)
     val selection = if (hasSelection) IntArray(totalRows * 2) { -1 } else null
     val lines = arrayOfNulls<FrameRow>(totalRows)
@@ -692,9 +687,10 @@ internal class LibghosttyTerminalBackend(
       val b0 = buf.getLong(rowEntryOffset)
       val b1 = buf.getLong(rowEntryOffset + 8)
       val rowCols = buf.getShort(rowEntryOffset + 16).toInt() and 0xFFFF
-      val dirtyByte = buf.get(rowEntryOffset + 18)
+      val dirtyKind = buf.get(rowEntryOffset + 18).toInt()
       val wrapByte = buf.get(rowEntryOffset + 19)
       val padByte = buf.get(rowEntryOffset + 20)
+      val visibleByte = buf.get(rowEntryOffset + 21)
       val cellOffset = buf.getInt(rowEntryOffset + 24)
       val textOffset = buf.getInt(rowEntryOffset + 28)
       rowIds[r * 2] = b0
@@ -711,20 +707,25 @@ internal class LibghosttyTerminalBackend(
       val key = RowKey(b0, b1)
       val cached = activeCache[key]
       if (cellOffset == NO_CELLS) {
-        if (cached == null || cached.columns != rowCols) return CacheMiss
+        if (cached == null || cached.columns != rowCols) {
+          nextCache.clear()
+          return CacheMiss
+        }
         nextCache[key] = cached
         lines[r] = cached
         continue
       }
       if (cached != null && cached.columns == rowCols) {
-        if (dirtyByte.toInt() == 0 || rowMatches(cached, rowCols, wrapByte, padByte, cellOffset, textOffset, buf)) {
+        if (dirtyKind == ROW_CLEAN ||
+          rowMatches(cached, rowCols, wrapByte, padByte, cellOffset, textOffset, buf)
+        ) {
           nextCache[key] = cached
           lines[r] = cached
           continue
         }
       }
 
-      val newRow = readRow(buf, rowCols, wrapByte, padByte, cellOffset, textOffset)
+      val newRow = readRow(buf, rowCols, wrapByte, padByte, visibleByte, cellOffset, textOffset)
       nextCache[key] = newRow
       lines[r] = newRow
     }
@@ -732,10 +733,13 @@ internal class LibghosttyTerminalBackend(
     val frameLines = lines as Array<FrameRow>
 
     if (isAlt) {
+      scratchRowCache = alternateRowCache
       alternateRowCache = nextCache
     } else {
+      scratchRowCache = normalRowCache
       normalRowCache = nextCache
     }
+    scratchRowCache.clear()
 
     var lastContentRow = frameLines.size - 1
     while (lastContentRow >= 0 && !frameLines[lastContentRow].hasVisibleContent) lastContentRow -= 1
@@ -743,6 +747,16 @@ internal class LibghosttyTerminalBackend(
     val viewportRows = header[HDR_VIEWPORT_ROWS]
     val overscanAbove = header[HDR_OVERSCAN_ABOVE]
     val cursorRow = header[HDR_CURSOR_ROW]
+    val selectionBounds = if (hasSelection && header[HDR_SEL_START_X] >= 0 && header[HDR_SEL_END_X] >= 0) {
+      intArrayOf(
+        header[HDR_SEL_START_X],
+        header[HDR_SEL_START_Y],
+        header[HDR_SEL_END_X],
+        header[HDR_SEL_END_Y],
+      )
+    } else {
+      null
+    }
     return Frame(
       rows = viewportRows,
       columns = cols,
@@ -766,6 +780,9 @@ internal class LibghosttyTerminalBackend(
       defaultForegroundColor = header[HDR_DEFAULT_FG],
       defaultBackgroundColor = header[HDR_DEFAULT_BG],
       mouseAlternateScroll = header[HDR_MOUSE_ALTERNATE_SCROLL] != 0,
+      cursorBlinking = header[HDR_CURSOR_BLINKING] != 0,
+      cursorColor = header[HDR_CURSOR_COLOR],
+      selectionBounds = selectionBounds,
     )
   }
 
@@ -776,7 +793,15 @@ internal class LibghosttyTerminalBackend(
     return true
   }
 
-  private fun readRow(buf: ByteBuffer, rowCols: Int, wrapByte: Byte, padByte: Byte, cellOffset: Int, textOffset: Int): FrameRow {
+  private fun readRow(
+    buf: ByteBuffer,
+    rowCols: Int,
+    wrapByte: Byte,
+    padByte: Byte,
+    visibleByte: Byte,
+    cellOffset: Int,
+    textOffset: Int,
+  ): FrameRow {
     val rowTexts = Array(rowCols) { "" }
     val rowWidths = ByteArray(rowCols)
     val rowFg = IntArray(rowCols)
@@ -799,10 +824,9 @@ internal class LibghosttyTerminalBackend(
         rowTexts[c] = if (b < ASCII_CELL_TEXT.size) ASCII_CELL_TEXT[b] else String(byteArrayOf(b.toByte()), StandardCharsets.UTF_8)
         textPos += 1
       } else {
-        val strBytes = ByteArray(textLen)
         buf.position(textPos)
-        buf.get(strBytes, 0, textLen)
-        rowTexts[c] = String(strBytes, StandardCharsets.UTF_8)
+        buf.get(scratchUtf8, 0, textLen)
+        rowTexts[c] = String(scratchUtf8, 0, textLen, StandardCharsets.UTF_8)
         textPos += textLen
       }
     }
@@ -815,6 +839,7 @@ internal class LibghosttyTerminalBackend(
       flags = rowFlags,
       wrapped = wrapByte.toInt() != 0,
       wrapPadding = padByte.toInt() != 0,
+      hasVisibleContent = visibleByte.toInt() != 0,
     )
   }
 
@@ -848,11 +873,10 @@ internal class LibghosttyTerminalBackend(
         val expected = if (b < ASCII_CELL_TEXT.size) ASCII_CELL_TEXT[b] else String(byteArrayOf(b.toByte()), StandardCharsets.UTF_8)
         if (cached.text[c] != expected) return false
       } else {
-        val strBytes = ByteArray(textLen)
         buf.position(textPos)
-        buf.get(strBytes, 0, textLen)
+        buf.get(scratchUtf8, 0, textLen)
         textPos += textLen
-        if (cached.text[c] != String(strBytes, StandardCharsets.UTF_8)) return false
+        if (cached.text[c] != String(scratchUtf8, 0, textLen, StandardCharsets.UTF_8)) return false
       }
     }
     return true
