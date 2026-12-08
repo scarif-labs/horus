@@ -432,6 +432,9 @@ static void free_strings(char **values) {
 #define HORUS_FLAG_INVISIBLE (1 << 5)
 /* An OSC 8 hyperlink covers the cell. 1 << 6 is the Kotlin side's inverse flag, resolved here instead. */
 #define HORUS_FLAG_HYPERLINK (1 << 7)
+#define HORUS_FLAG_OVERLINE (1 << 8)
+#define HORUS_FLAG_UNDERLINE_STYLE_SHIFT 9
+#define HORUS_FLAG_UNDERLINE_STYLE_MASK (0x7 << HORUS_FLAG_UNDERLINE_STYLE_SHIFT)
 
 #define HORUS_DEFAULT_FG 0xFFF2F4F5
 #define HORUS_DEFAULT_BG 0xFF090C0D
@@ -521,6 +524,7 @@ typedef struct {
   char *clipboard_data;
   size_t clipboard_len;
   atomic_bool render_hold;
+  atomic_uint_fast32_t bell_count;
 } SessionEngine;
 
 /* Longest grapheme text stored for one cell; the frame keeps the length in a byte. */
@@ -678,6 +682,14 @@ static void on_render_hold(GhosttyTerminal term, void *userdata, bool held) {
   }
 }
 
+static void on_bell(GhosttyTerminal term, void *userdata) {
+  (void)term;
+  SessionEngine *engine = (SessionEngine *)userdata;
+  if (engine) {
+    atomic_fetch_add_explicit(&engine->bell_count, 1, memory_order_relaxed);
+  }
+}
+
 static void on_clipboard_read(GhosttyTerminal term, void *userdata, const GhosttyClipboardRead *read) {
   (void)term;
   (void)userdata;
@@ -820,6 +832,7 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineCreate(
 
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_USERDATA, engine);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void *)on_write_pty);
+  ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_BELL, (const void *)on_bell);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, (const void *)on_color_scheme);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_XTVERSION, (const void *)on_xtversion);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_RENDER_HOLD, (const void *)on_render_hold);
@@ -991,7 +1004,7 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineFeed(
  */
 #define FRAME_HEADER_BYTES 128
 #define FRAME_ROW_BYTES 40
-#define FRAME_CELL_BYTES 12
+#define FRAME_CELL_BYTES 16
 #define FRAME_NO_CELLS 0xFFFFFFFFu
 #define FRAME_NO_SELECTION 0xFFFFu
 
@@ -1025,6 +1038,8 @@ enum {
   FRAME_HDR_SEL_END_X = 26,
   FRAME_HDR_SEL_END_Y = 27,
   FRAME_HDR_CURSOR_COLOR = 28,
+  FRAME_HDR_BELL_COUNT = 29,
+  FRAME_HDR_CURSOR_PASSWORD = 30,
   FRAME_HDR_SLOTS = 32,
 };
 
@@ -1150,6 +1165,8 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSyncRender(
   bool write_all_cells = forceCells || full_redraw;
   uint32_t default_fg = rgb_to_argb(default_fg_rgb);
   uint32_t default_bg = rgb_to_argb(default_bg_rgb);
+  GhosttyColorRgb active_palette[256];
+  bool palette_loaded = false;
 
   for (int32_t r = 0; r < total_rows && !out_of_space; r++) {
     if (!ghostty_render_state_row_iterator_next(engine->row_it)) break;
@@ -1263,6 +1280,7 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSyncRender(
 
         uint32_t fg_argb = default_fg;
         uint32_t bg_argb = default_bg;
+        uint32_t ul_argb = 0;
         uint16_t cell_flags = 0;
         bool inverse = false;
 
@@ -1281,7 +1299,22 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSyncRender(
             if (style.flags & GHOSTTY_STYLE_FLAG_FAINT) cell_flags |= HORUS_FLAG_DIM;
             if (style.flags & GHOSTTY_STYLE_FLAG_STRIKETHROUGH) cell_flags |= HORUS_FLAG_STRIKETHROUGH;
             if (style.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) cell_flags |= HORUS_FLAG_INVISIBLE;
-            if (GHOSTTY_STYLE_UNDERLINE(style) != 0) cell_flags |= HORUS_FLAG_UNDERLINE;
+            if (style.flags & GHOSTTY_STYLE_FLAG_OVERLINE) cell_flags |= HORUS_FLAG_OVERLINE;
+            int ul_style = GHOSTTY_STYLE_UNDERLINE(style);
+            if (ul_style != 0) {
+              cell_flags |= HORUS_FLAG_UNDERLINE;
+              cell_flags |= (uint16_t)((ul_style & 0x7) << HORUS_FLAG_UNDERLINE_STYLE_SHIFT);
+              if (style.underline_color.tag == GHOSTTY_STYLE_COLOR_RGB) {
+                ul_argb = rgb_to_argb(style.underline_color.value.rgb);
+              } else if (style.underline_color.tag == GHOSTTY_STYLE_COLOR_PALETTE) {
+                if (!palette_loaded) {
+                  memcpy(active_palette, HORUS_PALETTE, sizeof(active_palette));
+                  ghostty_render_state_get(engine->render_state, GHOSTTY_RENDER_STATE_DATA_COLOR_PALETTE, active_palette);
+                  palette_loaded = true;
+                }
+                ul_argb = rgb_to_argb(active_palette[style.underline_color.value.palette]);
+              }
+            }
             if (style.flags & GHOSTTY_STYLE_FLAG_INVERSE) inverse = true;
           }
         }
@@ -1308,6 +1341,7 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSyncRender(
         memcpy(cell_ptr + 2, &cell_flags, 2);
         memcpy(cell_ptr + 4, &fg_argb, 4);
         memcpy(cell_ptr + 8, &bg_argb, 4);
+        memcpy(cell_ptr + 12, &ul_argb, 4);
       }
       if (out_of_space) break;
       c_off = (uint32_t)cell_data_offset;
@@ -1383,6 +1417,8 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSyncRender(
   hdr[FRAME_HDR_SEL_END_X] = sel_bounds[2];
   hdr[FRAME_HDR_SEL_END_Y] = sel_bounds[3];
   hdr[FRAME_HDR_CURSOR_COLOR] = (int32_t)cursor_color;
+  hdr[FRAME_HDR_BELL_COUNT] = (int32_t)atomic_load_explicit(&engine->bell_count, memory_order_relaxed);
+  hdr[FRAME_HDR_CURSOR_PASSWORD] = cursor.password_input ? 1 : 0;
   memcpy(buf, hdr, sizeof(hdr));
 
   ghostty_render_state_clean(engine->render_state);
@@ -1622,6 +1658,30 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineEncodePaste(
   free(copy_text);
   pthread_mutex_unlock(&engine->lock);
   return result ? result : (*env)->NewByteArray(env, 0);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineEncodeFocus(
+    JNIEnv *env, jclass clazz, jlong handle, jboolean focused) {
+  (void)clazz;
+  SessionEngine *engine = (SessionEngine *)(uintptr_t)handle;
+  if (!engine) return NULL;
+
+  pthread_mutex_lock(&engine->lock);
+  jbyteArray result = NULL;
+  if (engine_mode(engine, GHOSTTY_MODE_FOCUS_EVENT)) {
+    uint8_t buf[16];
+    size_t written = 0;
+    GhosttyFocusEvent ev = focused ? GHOSTTY_FOCUS_GAINED : GHOSTTY_FOCUS_LOST;
+    if (ghostty_focus_encode(ev, buf, sizeof(buf), &written) == GHOSTTY_SUCCESS && written > 0) {
+      result = (*env)->NewByteArray(env, (jsize)written);
+      if (result) {
+        (*env)->SetByteArrayRegion(env, result, 0, (jsize)written, (const jbyte *)buf);
+      }
+    }
+  }
+  pthread_mutex_unlock(&engine->lock);
+  return result;
 }
 
 JNIEXPORT jstring JNICALL

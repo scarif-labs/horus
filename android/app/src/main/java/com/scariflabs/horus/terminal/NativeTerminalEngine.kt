@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -212,6 +213,21 @@ internal class NativeTerminalEngine(
 
   fun selectionText(): String? = withNativeHandle(TerminalPtyJni::nativeEngineSelectionText)
 
+  fun encodeFocus(focused: Boolean): ByteArray? = withNativeHandle { h ->
+    TerminalPtyJni.nativeEngineEncodeFocus(h, focused)
+  }
+
+  private val pendingHalfPageScroll = AtomicInteger(0)
+
+  /** Requests the attached canvas to scroll its scrollback by [halfPages] (negative = up). */
+  fun requestHalfPageScroll(halfPages: Int) {
+    if (halfPages == 0) return
+    pendingHalfPageScroll.addAndGet(halfPages)
+    delegate.wakeListeners()
+  }
+
+  fun consumeHalfPageScroll(): Int = pendingHalfPageScroll.getAndSet(0)
+
   /** The frame to draw. */
   fun displayFrame(): Frame = delegate.currentFrame()
 
@@ -254,9 +270,27 @@ internal class NativeTerminalEngine(
     /** Continuation follows a wide character that skipped the preceding last cell. */
     val wrapPadding: Boolean = false,
     val hasVisibleContent: Boolean = text.any { it.isNotBlank() },
+    /** Explicit SGR 58 underline ARGB colors per cell (0 = default fg), or null if none on this row. */
+    val underlineColor: IntArray? = null,
+    /**
+     * Extra per-cell decoration byte when any cell has overline or a non-single
+     * underline style: bit 0 = overline, bits 1..3 = GhosttySgrUnderline (1..5).
+     * Null when no cell on the row uses these, keeping [flags] 8-bit compatible.
+     */
+    val decoration: ByteArray? = null,
   ) {
     val columns: Int get() = text.size
     val links: IntArray = NativeTerminalLinks.detect(text, width)
+
+    fun hasOverline(column: Int): Boolean =
+      ((decoration?.get(column)?.toInt() ?: 0) and NativeTerminalEngine.DECOR_OVERLINE) != 0
+
+    fun underlineStyle(column: Int): Int {
+      val decor = decoration?.get(column)?.toInt() ?: 0
+      val style = (decor and NativeTerminalEngine.DECOR_UNDERLINE_STYLE_MASK) ushr NativeTerminalEngine.DECOR_UNDERLINE_STYLE_SHIFT
+      if (style != NativeTerminalEngine.UNDERLINE_NONE) return style
+      return if (flags[column] and NativeTerminalEngine.FLAG_UNDERLINE != 0) NativeTerminalEngine.UNDERLINE_SINGLE else NativeTerminalEngine.UNDERLINE_NONE
+    }
   }
 
   /**
@@ -297,6 +331,8 @@ internal class NativeTerminalEngine(
     val cursorColor: Int = 0,
     /** Selection bounds {startX, startY, endX, endY} in screen rows, inclusive, or null. */
     val selectionBounds: IntArray? = null,
+    val bellCount: Int = 0,
+    val cursorPasswordInput: Boolean = false,
   ) {
     /** Screen row of frame row [index]. */
     fun screenRow(index: Int): Int = viewportTop - overscanAbove + index
@@ -318,6 +354,15 @@ internal class NativeTerminalEngine(
     const val FLAG_INVERSE = 1 shl 6
     /** An OSC 8 hyperlink covers the cell; tapping it opens the link. */
     const val FLAG_HYPERLINK = 1 shl 7
+    const val DECOR_OVERLINE = 1
+    const val DECOR_UNDERLINE_STYLE_SHIFT = 1
+    const val DECOR_UNDERLINE_STYLE_MASK = 0x7 shl DECOR_UNDERLINE_STYLE_SHIFT
+    const val UNDERLINE_NONE = 0
+    const val UNDERLINE_SINGLE = 1
+    const val UNDERLINE_DOUBLE = 2
+    const val UNDERLINE_CURLY = 3
+    const val UNDERLINE_DOTTED = 4
+    const val UNDERLINE_DASHED = 5
     /** Cells tried, in order, when a long press lands between words. */
     private val WORD_SEARCH_OFFSETS = listOf(0, 1, -1, 2, -2)
 
@@ -359,7 +404,7 @@ internal class LibghosttyTerminalBackend(
     // Frame layout; must match terminal_pty.c.
     private const val HEADER_BYTES = 128
     private const val ROW_BYTES = 40
-    private const val CELL_BYTES = 12
+    private const val CELL_BYTES = 16
     private const val NO_CELLS = -1
     private const val NO_SELECTION = 0xFFFF
     private const val ROW_CLEAN = 0
@@ -388,6 +433,8 @@ internal class LibghosttyTerminalBackend(
     private const val HDR_SEL_END_X = 26
     private const val HDR_SEL_END_Y = 27
     private const val HDR_CURSOR_COLOR = 28
+    private const val HDR_BELL_COUNT = 29
+    private const val HDR_CURSOR_PASSWORD = 30
     private const val HDR_SLOTS = 32
     private const val DIRTY_FALSE = 0
   }
@@ -783,6 +830,8 @@ internal class LibghosttyTerminalBackend(
       cursorBlinking = header[HDR_CURSOR_BLINKING] != 0,
       cursorColor = header[HDR_CURSOR_COLOR],
       selectionBounds = selectionBounds,
+      bellCount = header[HDR_BELL_COUNT],
+      cursorPasswordInput = header[HDR_CURSOR_PASSWORD] != 0,
     )
   }
 
@@ -807,15 +856,28 @@ internal class LibghosttyTerminalBackend(
     val rowFg = IntArray(rowCols)
     val rowBg = IntArray(rowCols)
     val rowFlags = IntArray(rowCols)
+    var rowUl: IntArray? = null
+    var rowDecor: ByteArray? = null
 
     var textPos = textOffset
     for (c in 0 until rowCols) {
       val cPtr = cellOffset + c * CELL_BYTES
       rowWidths[c] = buf.get(cPtr)
       val textLen = buf.get(cPtr + 1).toInt() and 0xFF
-      rowFlags[c] = buf.getShort(cPtr + 2).toInt() and 0xFFFF
+      val rawFlags = buf.getShort(cPtr + 2).toInt() and 0xFFFF
+      rowFlags[c] = rawFlags and 0xFF
+      val decor = (rawFlags ushr 8) and 0xFF
+      if (decor != 0) {
+        if (rowDecor == null) rowDecor = ByteArray(rowCols)
+        rowDecor[c] = decor.toByte()
+      }
       rowFg[c] = buf.getInt(cPtr + 4)
       rowBg[c] = buf.getInt(cPtr + 8)
+      val ul = buf.getInt(cPtr + 12)
+      if (ul != 0) {
+        if (rowUl == null) rowUl = IntArray(rowCols)
+        rowUl[c] = ul
+      }
 
       if (textLen == 0) {
         rowTexts[c] = ""
@@ -840,6 +902,8 @@ internal class LibghosttyTerminalBackend(
       wrapped = wrapByte.toInt() != 0,
       wrapPadding = padByte.toInt() != 0,
       hasVisibleContent = visibleByte.toInt() != 0,
+      underlineColor = rowUl,
+      decoration = rowDecor,
     )
   }
 
@@ -861,9 +925,12 @@ internal class LibghosttyTerminalBackend(
       val cPtr = cellOffset + c * CELL_BYTES
       if (cached.width[c] != buf.get(cPtr)) return false
       val textLen = buf.get(cPtr + 1).toInt() and 0xFF
-      if (cached.flags[c] != (buf.getShort(cPtr + 2).toInt() and 0xFFFF)) return false
+      val rawFlags = buf.getShort(cPtr + 2).toInt() and 0xFFFF
+      if (cached.flags[c] != (rawFlags and 0xFF)) return false
+      if (((cached.decoration?.get(c)?.toInt() ?: 0) and 0xFF) != ((rawFlags ushr 8) and 0xFF)) return false
       if (cached.foreground[c] != buf.getInt(cPtr + 4)) return false
       if (cached.background[c] != buf.getInt(cPtr + 8)) return false
+      if ((cached.underlineColor?.get(c) ?: 0) != buf.getInt(cPtr + 12)) return false
 
       if (textLen == 0) {
         if (cached.text[c].isNotEmpty()) return false

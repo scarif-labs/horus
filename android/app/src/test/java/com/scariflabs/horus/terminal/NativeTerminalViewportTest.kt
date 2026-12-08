@@ -213,6 +213,49 @@ class NativeTerminalViewportTest {
     }
   }
 
+  @Test
+  fun underlineStylesColorsOverlineBellAndFocusReportWorkNatively() {
+    val engine = NativeTerminalEngine("s-pass2", 4, 30) { _, _ -> }
+    try {
+      // Curly red underline, double underline, dotted, dashed, overline, and two BELs.
+      val payload = "\u001b[4:3;58:2::255:64:32mC\u001b[4:2;59mD\u001b[4:4mO\u001b[4:5mS\u001b[0;53mV\u001b[0m\u0007\u0007"
+      assertTrue(engine.enqueue(1L, payload.toByteArray(StandardCharsets.UTF_8)))
+      val frame = awaitFrame(engine) { it.bellCount >= 2 && it.lines[0].text[4] == "V" }
+      val row = frame.lines[0]
+      assertEquals(NativeTerminalEngine.UNDERLINE_CURLY, row.underlineStyle(0))
+      assertEquals(0xFFFF4020.toInt(), row.underlineColor?.get(0))
+      assertEquals(NativeTerminalEngine.UNDERLINE_DOUBLE, row.underlineStyle(1))
+      assertEquals(0, row.underlineColor?.get(1))
+      assertEquals(NativeTerminalEngine.UNDERLINE_DOTTED, row.underlineStyle(2))
+      assertEquals(NativeTerminalEngine.UNDERLINE_DASHED, row.underlineStyle(3))
+      assertTrue(row.hasOverline(4))
+      assertEquals(2, frame.bellCount)
+
+      // Focus reporting (mode 1004): silent when off, CSI I / CSI O when on.
+      assertNull(engine.encodeFocus(true))
+      assertTrue(engine.enqueue(2L, "\u001b[?1004h\u001b[?1h".toByteArray(StandardCharsets.UTF_8)))
+      awaitFrame(engine) { engine.encodeFocus(true) != null }
+      assertEquals("\u001b[I", String(engine.encodeFocus(true)!!, StandardCharsets.UTF_8))
+      assertEquals("\u001b[O", String(engine.encodeFocus(false)!!, StandardCharsets.UTF_8))
+
+      // DECCKM (mode 1): Up arrow encodes as SS3 A (\u001bOA) through the key encoder.
+      val upBytes = engine.withNativeHandle { h ->
+        TerminalPtyJni.nativeEngineEncodeKeyEvent(
+          h, TerminalHardwareKeys.ghosttyKey(android.view.KeyEvent.KEYCODE_DPAD_UP), 0, 0, 0, TerminalHardwareKeys.ACTION_PRESS, null,
+        )
+      }
+      assertEquals("\u001bOA", String(upBytes!!, StandardCharsets.UTF_8))
+
+      // Half-page scroll queue accumulates and drains cleanly.
+      engine.requestHalfPageScroll(-1)
+      engine.requestHalfPageScroll(-2)
+      assertEquals(-3, engine.consumeHalfPageScroll())
+      assertEquals(0, engine.consumeHalfPageScroll())
+    } finally {
+      engine.close()
+    }
+  }
+
   private fun awaitFrame(
     engine: NativeTerminalEngine,
     predicate: (NativeTerminalEngine.Frame) -> Boolean,

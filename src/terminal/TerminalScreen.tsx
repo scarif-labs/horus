@@ -3,6 +3,7 @@ import {
   AppState,
   Alert,
   BackHandler,
+  findNodeHandle,
   Keyboard,
   KeyboardAvoidingView,
   PermissionsAndroid,
@@ -12,6 +13,7 @@ import {
   StatusBar,
   Text,
   TextInput,
+  UIManager,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -29,7 +31,8 @@ import {
   type TerminalSessionExitView,
 } from './session/sessionClient';
 import {TerminalCellBuffer, terminalSize, TERMINAL_BACKGROUND, type TerminalFrame, type TerminalSize} from './terminalBuffer';
-import {TerminalGrid, TERMINAL_CELL_HEIGHT, type NativeScreenState} from './TerminalGrid';
+import {TerminalGrid, TERMINAL_CELL_HEIGHT, TERMINAL_FONT_SIZE, type NativeScreenState} from './TerminalGrid';
+import type {NativeTerminalFontScale} from '../native/NativeTerminalCanvas';
 import {terminalMouseWheelSequence, type TerminalMouseWheel} from './terminalMouse';
 import {
   installRootfs,
@@ -213,9 +216,21 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const pendingViewportRef = React.useRef<TerminalViewport | undefined>(undefined);
   const viewportTimerRef = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [cellWidth, setCellWidth] = React.useState(8);
+  const [cellHeight, setCellHeight] = React.useState(TERMINAL_CELL_HEIGHT);
+  const [fontSize, setFontSize] = React.useState(TERMINAL_FONT_SIZE);
   const [cellWidthMeasured, setCellWidthMeasured] = React.useState(false);
+  const userScaledFontRef = React.useRef(false);
   const measureCellWidth = React.useCallback((width: number) => {
-    setCellWidth(width);
+    if (!userScaledFontRef.current) setCellWidth(width);
+    setCellWidthMeasured(true);
+  }, []);
+  const handleFontScale = React.useCallback((scale: NativeTerminalFontScale) => {
+    if (!Number.isFinite(scale.fontSize) || !Number.isFinite(scale.cellWidth) || !Number.isFinite(scale.cellHeight)) return;
+    if (scale.fontSize <= 0 || scale.cellWidth <= 0 || scale.cellHeight <= 0) return;
+    userScaledFontRef.current = true;
+    setFontSize(scale.fontSize);
+    setCellWidth(scale.cellWidth);
+    setCellHeight(scale.cellHeight);
     setCellWidthMeasured(true);
   }, []);
   // A new session starts at the measured size: an app like Claude Code draws
@@ -244,7 +259,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   useWindowDimensions();
   const topInset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0;
   const size = terminalSize(
-    viewport.height > 0 ? viewport.height / TERMINAL_CELL_HEIGHT : TERMINAL_SESSION_DEFAULT_ROWS,
+    viewport.height > 0 ? viewport.height / cellHeight : TERMINAL_SESSION_DEFAULT_ROWS,
     viewport.width > 0 ? viewport.width / cellWidth : TERMINAL_SESSION_DEFAULT_COLUMNS,
   );
   const sizeRef = React.useRef(size);
@@ -1025,27 +1040,51 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     });
   }, [keyboardVisible, nativeTerminalInput, running]);
 
+  const sendEncodedNativeKey = React.useCallback((keyName: string, ctrl: boolean, alt: boolean): boolean => {
+    if (!nativeTerminalInput || nativeSessionId === undefined) return false;
+    const node = nativeTerminalInputRef.current;
+    if (node === null) return false;
+    const handle = findNodeHandle(node);
+    if (handle === null) return false;
+    UIManager.dispatchViewManagerCommand(handle, 'sendEncodedKey', [keyName, ctrl, alt]);
+    return true;
+  }, [nativeSessionId, nativeTerminalInput]);
+
   const sendTerminalKey = React.useCallback((value: string, applyModifiers = true) => {
     clearKeyboardInput();
+    if (value === '\t' && sendEncodedNativeKey('tab', applyModifiers && ctrlActive, applyModifiers && altActive)) {
+      releaseModifiers();
+      return;
+    }
     void write(applyModifiers ? applyOneShotModifiers(value, ctrlActive, altActive, ctrlLocked, altLocked) : value);
     releaseModifiers();
-  }, [altActive, altLocked, clearKeyboardInput, ctrlActive, ctrlLocked, releaseModifiers, write]);
+  }, [altActive, altLocked, clearKeyboardInput, ctrlActive, ctrlLocked, releaseModifiers, sendEncodedNativeKey, write]);
 
   const sendEscape = React.useCallback(() => {
     if (toolchain === 'codex' && transcriptPagerOpen) {
       clearKeyboardInput();
       setTranscriptPagerOpen(false);
-      void write('\u001b');
+      if (!sendEncodedNativeKey('esc', false, false)) void write('\u001b');
+      return;
+    }
+    clearKeyboardInput();
+    if (sendEncodedNativeKey('esc', ctrlActive, altActive)) {
+      releaseModifiers();
       return;
     }
     sendTerminalKey('\u001b');
-  }, [clearKeyboardInput, sendTerminalKey, toolchain, transcriptPagerOpen, write]);
+  }, [altActive, clearKeyboardInput, ctrlActive, releaseModifiers, sendEncodedNativeKey, sendTerminalKey, toolchain, transcriptPagerOpen, write]);
 
   const sendArrow = React.useCallback((direction: TerminalArrow) => {
     clearKeyboardInput();
+    const keyName = direction === 'A' ? 'up' : direction === 'B' ? 'down' : direction === 'C' ? 'right' : 'left';
+    if (sendEncodedNativeKey(keyName, ctrlActive, altActive)) {
+      releaseModifiers();
+      return;
+    }
     void write(arrowSequence(direction, ctrlActive, altActive));
     releaseModifiers();
-  }, [altActive, clearKeyboardInput, ctrlActive, releaseModifiers, write]);
+  }, [altActive, clearKeyboardInput, ctrlActive, releaseModifiers, sendEncodedNativeKey, write]);
 
   const pasteClipboard = React.useCallback(() => {
     clearKeyboardInput();
@@ -1146,9 +1185,13 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
 
   const submitTerminalInput = React.useCallback(() => {
     clearKeyboardInput();
+    if (sendEncodedNativeKey('enter', ctrlActive, altActive)) {
+      releaseModifiers();
+      return;
+    }
     void write(applyOneShotModifiers('\r', ctrlActive, altActive));
     releaseModifiers();
-  }, [altActive, clearKeyboardInput, ctrlActive, releaseModifiers, write]);
+  }, [altActive, clearKeyboardInput, ctrlActive, releaseModifiers, sendEncodedNativeKey, write]);
   const toggleCtrl = React.useCallback(() => {
     const now = Date.now();
     const doubleTap = now - ctrlTapAt.current <= 350;
@@ -1171,7 +1214,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     const currentWidth = viewportRef.current.width;
     const expandedRows = expandedViewport === undefined || (currentWidth > 0 && expandedViewport.width !== currentWidth)
       ? undefined
-      : terminalSize(expandedViewport.height / TERMINAL_CELL_HEIGHT, size.columns).rows;
+      : terminalSize(expandedViewport.height / cellHeight, size.columns).rows;
     // The Android IME changes the React viewport height, but it should not
     // resize the PTY/native parser. A SIGWINCH here makes Codex/Claude redraw
     // their whole screen and causes the visible prompt to jump to the top.
@@ -1199,7 +1242,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
       const result = await client.resizeSession(nextRequestId('resize'), activeSession, nextSize.rows, nextSize.columns);
       if (result.kind === 'error') throw new Error('terminal_resize_failed');
     });
-  }, [client, nativeHarness, nativeScreen.alternate, size.rows, size.columns, state, toolchain]);
+  }, [client, cellHeight, nativeHarness, nativeScreen.alternate, size.rows, size.columns, state, toolchain]);
 
   const startupOverlay = (state === 'starting' || state === 'running') && toolchain !== 'shell' &&
     (nativeOpenCode || (nativeSessionId !== undefined && !nativeHarnessReady) || (installReadyRef.current && !harnessFrameReady && frame?.alternate === true))
@@ -1236,8 +1279,11 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
               nativeRows={nativeSessionId !== undefined ? size.rows : (requestedSizeRef.current?.rows ?? size.rows)}
               nativeColumns={nativeSessionId !== undefined ? size.columns : requestedSizeRef.current?.columns ?? size.columns}
               cellWidth={cellWidth}
+              cellHeight={cellHeight}
+              fontSize={fontSize}
               running={running}
               onNativeScreenChange={setNativeScreen}
+              onFontScale={handleFontScale}
               onCellWidth={measureCellWidth}
               onLinkPress={openTerminalLink}
               onSwipe={handleOutputSwipe}

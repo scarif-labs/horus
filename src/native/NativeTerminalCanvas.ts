@@ -19,6 +19,12 @@ export type NativeTerminalFrameMeta = Readonly<{
   mouseSgr: boolean;
 }>;
 
+export type NativeTerminalFontScale = Readonly<{
+  fontSize: number;
+  cellWidth: number;
+  cellHeight: number;
+}>;
+
 export type NativeTerminalCanvasProps = ViewProps & Readonly<{
   frame?: TerminalFrame;
   /** Native harness sessions render directly from the Android engine. */
@@ -42,6 +48,8 @@ export type NativeTerminalCanvasProps = ViewProps & Readonly<{
   onTerminalTap?: () => void;
   /** A native session's text selection started or ended. */
   onTerminalSelection?: (event: {nativeEvent: {active: boolean}}) => void;
+  /** Sent when a pinch-to-zoom gesture finishes with new cell metrics. */
+  onTerminalFontScale?: (event: {nativeEvent: NativeTerminalFontScale}) => void;
 }>;
 
 /** Android's one-view Canvas terminal surface. */

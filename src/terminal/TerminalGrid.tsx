@@ -1,7 +1,7 @@
 import React from 'react';
 import {BackHandler, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeTouchEvent} from 'react-native';
 import {UI_FONT_FAMILY} from '../ui/typography';
-import {NativeTerminalCanvas, type NativeTerminalFrameMeta, type NativeTerminalLinkRange} from '../native/NativeTerminalCanvas';
+import {NativeTerminalCanvas, type NativeTerminalFontScale, type NativeTerminalFrameMeta, type NativeTerminalLinkRange} from '../native/NativeTerminalCanvas';
 import {
   TERMINAL_BACKGROUND, TERMINAL_FOREGROUND,
   type TerminalCell, type TerminalFrame, type TerminalRow,
@@ -40,10 +40,13 @@ type Props = Readonly<{
   nativeRows?: number;
   nativeColumns?: number;
   cellWidth: number;
+  cellHeight?: number;
+  fontSize?: number;
   running: boolean;
   placeholder?: string;
   /** Native sessions only: whether the screen shows text, and on which screen. */
   onNativeScreenChange?: (screen: NativeScreenState) => void;
+  onFontScale?: (scale: NativeTerminalFontScale) => void;
   onCellWidth: (width: number) => void;
   onLayout: (event: LayoutChangeEvent) => void;
   onLinkPress: (url: string) => void;
@@ -255,7 +258,7 @@ export function TerminalGrid(props: Props): React.JSX.Element {
  * A native session: one canvas that draws libghostty frames and handles every
  * touch itself (scroll, fling, wheel, selection, links), so nothing waits on JS.
  */
-function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 80, cellWidth, running, onNativeScreenChange, onCellWidth, onLayout, onLinkPress, onTap}: Props): React.JSX.Element {
+function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 80, cellWidth, cellHeight = TERMINAL_CELL_HEIGHT, fontSize = TERMINAL_FONT_SIZE, running, onNativeScreenChange, onFontScale, onCellWidth, onLayout, onLinkPress, onTap}: Props): React.JSX.Element {
   const nativeScreen = React.useRef<NativeScreenState>({hasContent: false, alternate: false, mouseTracking: false});
   const [selectionActive, setSelectionActive] = React.useState(false);
   const [selectionClearRequest, setSelectionClearRequest] = React.useState(0);
@@ -296,8 +299,8 @@ function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 8
         nativeRows={nativeRows}
         nativeColumns={nativeColumns}
         cellWidth={cellWidth}
-        cellHeight={TERMINAL_CELL_HEIGHT}
-        fontSize={TERMINAL_FONT_SIZE}
+        cellHeight={cellHeight}
+        fontSize={fontSize}
         links={NO_NATIVE_LINKS}
         running={running}
         selectionClearRequest={selectionClearRequest}
@@ -305,6 +308,7 @@ function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 8
         onTerminalLink={event => onLinkPress(event.nativeEvent.url)}
         onTerminalTap={onTap}
         onTerminalSelection={event => setSelectionActive(event.nativeEvent.active)}
+        onTerminalFontScale={onFontScale === undefined ? undefined : event => onFontScale(event.nativeEvent)}
         style={StyleSheet.absoluteFill}
         testID="terminal-native-canvas"
       />

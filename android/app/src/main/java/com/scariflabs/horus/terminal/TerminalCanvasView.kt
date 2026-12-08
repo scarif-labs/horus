@@ -3,21 +3,27 @@ package com.scariflabs.horus.terminal
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Build
 import android.os.SystemClock
 import android.view.ActionMode
 import android.view.HapticFeedbackConstants
+import android.view.InputDevice
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.widget.EdgeEffect
+import android.widget.Magnifier
 import android.widget.OverScroller
 import android.widget.Toast
 import com.facebook.react.bridge.Arguments
@@ -104,7 +110,7 @@ class TerminalCanvasView(context: Context) : View(context) {
 
   private data class ViewportRequest(val follow: Boolean, val topRow: Int, val above: Int, val below: Int)
 
-  private enum class TouchMode { NONE, PENDING, SCROLL, WHEEL, SELECT, HANDLE, IGNORED }
+  private enum class TouchMode { NONE, PENDING, SCROLL, WHEEL, SELECT, HANDLE, ZOOM, JUMP_PILL, IGNORED }
 
   private val normalTypeface = loadTypeface("fonts/FiraCode.ttf", Typeface.MONOSPACE)
   private val boldTypeface = loadTypeface("fonts/FiraCode_bold.ttf", normalTypeface, bold = true)
@@ -114,6 +120,7 @@ class TerminalCanvasView(context: Context) : View(context) {
   private val wrappedLinkCache = NativeTerminalLinks.WrappedLinkCache()
   private val visibleRect = Rect()
   private val fontMetrics = Paint.FontMetrics()
+  private val underlinePath = Path()
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
     isLinearText = true
   }
@@ -140,9 +147,65 @@ class TerminalCanvasView(context: Context) : View(context) {
   private var nativeCursorLastRow = -1
   private var nativeCursorLastColumn = -1
   private var cursorBlinkAnchorAt = 0L
+  private var lastBellCount = -1
+  private var lastBellHapticAt = 0L
   private var cachedBaselineFontSize = -1f
   private var cachedBaselineRowHeight = -1f
   private var cachedBaselineOffset = 0f
+
+  // Pinch-to-zoom state.
+  private var zoomActive = false
+  private var zoomPillHiddenAt = 0L
+  private val zoomPillFade = Runnable { invalidate() }
+  private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+    override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+      if (nativeEngine == null || selectionActive) return false
+      zoomActive = true
+      touchMode = TouchMode.ZOOM
+      removeCallbacks(longPress)
+      scroller.forceFinished(true)
+      flingDirection = 0
+      lastEvent?.let(::claimGesture)
+      invalidate()
+      return true
+    }
+
+    override fun onScale(detector: ScaleGestureDetector): Boolean {
+      if (!zoomActive) return false
+      val factor = detector.scaleFactor
+      if (!factor.isFinite() || factor <= 0f) return false
+      val nextSize = (fontSizeDp * factor).coerceIn(MIN_FONT_SIZE_DP, MAX_FONT_SIZE_DP)
+      if (abs(nextSize - fontSizeDp) < 0.05f) return true
+      applyScaledFontMetrics(nextSize)
+      invalidate()
+      return true
+    }
+
+    override fun onScaleEnd(detector: ScaleGestureDetector) {
+      if (!zoomActive) return
+      zoomActive = false
+      // Snap to clean 0.5dp increments on release so column math stays crisp.
+      val snapped = ((fontSizeDp * 2f).roundToInt() / 2f).coerceIn(MIN_FONT_SIZE_DP, MAX_FONT_SIZE_DP)
+      applyScaledFontMetrics(snapped)
+      zoomPillHiddenAt = SystemClock.uptimeMillis() + ZOOM_PILL_HOLD_MS
+      removeCallbacks(zoomPillFade)
+      postDelayed(zoomPillFade, ZOOM_PILL_HOLD_MS)
+      emit(EVENT_FONT_SCALE, false, Arguments.createMap().apply {
+        putDouble("fontSize", fontSizeDp.toDouble())
+        putDouble("cellWidth", cellWidthDp.toDouble())
+        putDouble("cellHeight", cellHeightDp.toDouble())
+      })
+      invalidate()
+    }
+  })
+
+  private val topEdgeEffect = EdgeEffect(context)
+  private val bottomEdgeEffect = EdgeEffect(context)
+  private var magnifier: Magnifier? = null
+  private var jumpPillVisible = false
+  private var jumpPillCenterX = 0f
+  private var jumpPillCenterY = 0f
+  private var jumpPillRadius = 0f
 
   // Scroll position. While [following], the view shows the end of the
   // output; otherwise [scrollTop] is the screen row (0 = top of the
@@ -240,6 +303,8 @@ class TerminalCanvasView(context: Context) : View(context) {
     nativeCursorLastRow = -1
     nativeCursorLastColumn = -1
     cursorBlinkAnchorAt = 0L
+    lastBellCount = -1
+    lastBellHapticAt = 0L
     following = true
     scrollTop = 0.0
     alternateOffset = 0.0
@@ -247,8 +312,11 @@ class TerminalCanvasView(context: Context) : View(context) {
     lastRequest = null
     flingDirection = 0
     scroller.forceFinished(true)
+    topEdgeEffect.finish()
+    bottomEdgeEffect.finish()
     removeCallbacks(scrollbarFade)
     removeCallbacks(cursorBlink)
+    removeCallbacks(zoomPillFade)
     endSelectionUi()
     bindNativeEngine()
   }
@@ -332,6 +400,18 @@ class TerminalCanvasView(context: Context) : View(context) {
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     if (nativeSessionId != null) bindNativeEngine()
+    sendFocusReport(hasWindowFocus())
+  }
+
+  override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+    super.onWindowFocusChanged(hasWindowFocus)
+    sendFocusReport(hasWindowFocus)
+  }
+
+  private fun sendFocusReport(focused: Boolean) {
+    val id = nativeSessionId ?: return
+    val bytes = nativeEngine?.encodeFocus(focused) ?: return
+    if (bytes.isNotEmpty()) NativeTerminalEngineRegistry.writeInput(id, bytes, userInput = false)
   }
 
   override fun onDetachedFromWindow() {
@@ -340,7 +420,11 @@ class TerminalCanvasView(context: Context) : View(context) {
     removeCallbacks(longPress)
     removeCallbacks(scrollbarFade)
     removeCallbacks(cursorBlink)
+    removeCallbacks(zoomPillFade)
     removeCallbacks(autoScroll)
+    dismissMagnifier()
+    topEdgeEffect.finish()
+    bottomEdgeEffect.finish()
     actionMode?.finish()
     actionMode = null
     lastEvent?.recycle()
@@ -350,7 +434,20 @@ class TerminalCanvasView(context: Context) : View(context) {
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
+    topEdgeEffect.setSize(w, h)
+    bottomEdgeEffect.setSize(w, h)
     invalidate()
+  }
+
+  private fun applyScaledFontMetrics(nextFontSizeDp: Float) {
+    fontSizeDp = nextFontSizeDp
+    paint.typeface = normalTypeface
+    paint.textSize = nextFontSizeDp * density
+    val sampleWidthPx = paint.measureText(FONT_MEASURE_SAMPLE)
+    if (sampleWidthPx.isFinite() && sampleWidthPx > 0f) {
+      cellWidthDp = sampleWidthPx / FONT_MEASURE_SAMPLE.length / density
+    }
+    cellHeightDp = max(12f, (nextFontSizeDp * 1.5f).roundToInt().toFloat())
   }
 
   private val density: Float get() = resources.displayMetrics.density
@@ -521,6 +618,26 @@ class TerminalCanvasView(context: Context) : View(context) {
       }
       if (selectionActive) clearSelection()
     }
+    val pageDelta = engine.consumeHalfPageScroll()
+    if (pageDelta != 0 && !frame.alternate) {
+      val step = max(1.0, visibleRows * 0.5)
+      val tail = tailTop(frame)
+      val base = viewTop(frame)
+      val next = (base + pageDelta * step).coerceIn(0.0, max(0.0, tail))
+      following = next >= tail - FOLLOW_EPSILON_ROWS
+      scrollTop = next
+      scrollbarShownAt = SystemClock.uptimeMillis()
+    }
+    if (lastBellCount < 0) {
+      lastBellCount = frame.bellCount
+    } else if (frame.bellCount != lastBellCount) {
+      lastBellCount = frame.bellCount
+      val now = SystemClock.uptimeMillis()
+      if (now - lastBellHapticAt >= BELL_HAPTIC_COOLDOWN_MS) {
+        lastBellHapticAt = now
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+      }
+    }
     if (frame.selectionBounds != null) pendingSelectionBounds = null
     if (selectionActive && frame.selection == null && frame !== selectionStartFrame &&
       touchMode != TouchMode.SELECT && touchMode != TouchMode.HANDLE
@@ -551,6 +668,9 @@ class TerminalCanvasView(context: Context) : View(context) {
     }
     if (selectionActive) drawHandles(canvas, frame, top, cellWidth, cellHeight)
     drawScrollbar(canvas, frame, top)
+    drawJumpToBottomPill(canvas, frame, top)
+    drawEdgeEffects(canvas)
+    drawZoomPill(canvas)
   }
 
   private fun shouldShowCursorBlink(frame: NativeTerminalEngine.Frame): Boolean {
@@ -580,6 +700,15 @@ class TerminalCanvasView(context: Context) : View(context) {
     val left = col * cellWidth
     val cursorWidth = cellCols * cellWidth
     val explicitColor = frame.cursorColor
+    if (frame.cursorPasswordInput) {
+      // Distinctive outline when TTY echo is off (sudo / SSH passphrase prompts).
+      paint.style = Paint.Style.STROKE
+      paint.strokeWidth = max(2f, 1.8f * density)
+      paint.color = HANDLE_COLOR
+      canvas.drawRect(left, top, left + cursorWidth, top + cellHeight, paint)
+      paint.style = Paint.Style.FILL
+      return
+    }
     when (frame.cursorStyle) {
       NativeTerminalEngine.CURSOR_STYLE_BAR -> {
         paint.style = Paint.Style.FILL
@@ -746,6 +875,86 @@ class TerminalCanvasView(context: Context) : View(context) {
     }
   }
 
+  /** Floating jump-to-bottom button while scrolled up in scrollback. */
+  private fun drawJumpToBottomPill(canvas: Canvas, frame: NativeTerminalEngine.Frame, top: Double) {
+    val tail = tailTop(frame)
+    val show = !following && !frame.alternate && !selectionActive && (tail - top) >= JUMP_PILL_THRESHOLD_ROWS && width > 0 && height > 0
+    jumpPillVisible = show
+    if (!show) return
+    val radius = JUMP_PILL_RADIUS_DP * density
+    val margin = JUMP_PILL_MARGIN_DP * density
+    val cx = width - margin - radius
+    val cy = height - margin - radius
+    jumpPillCenterX = cx
+    jumpPillCenterY = cy
+    jumpPillRadius = radius
+    paint.style = Paint.Style.FILL
+    paint.color = JUMP_PILL_BG
+    canvas.drawCircle(cx, cy, radius, paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = max(1f, density)
+    paint.color = JUMP_PILL_BORDER
+    canvas.drawCircle(cx, cy, radius, paint)
+    // Crisp downward chevron arrow.
+    val arm = radius * 0.36f
+    paint.strokeWidth = max(2f, 1.8f * density)
+    paint.strokeCap = Paint.Cap.ROUND
+    paint.strokeJoin = Paint.Join.ROUND
+    paint.color = HANDLE_COLOR
+    canvas.drawLine(cx, cy - arm, cx, cy + arm, paint)
+    canvas.drawLine(cx - arm * 0.85f, cy + arm * 0.15f, cx, cy + arm, paint)
+    canvas.drawLine(cx + arm * 0.85f, cy + arm * 0.15f, cx, cy + arm, paint)
+    paint.style = Paint.Style.FILL
+    paint.strokeCap = Paint.Cap.BUTT
+  }
+
+  private fun drawEdgeEffects(canvas: Canvas) {
+    var needsInvalidate = false
+    if (!topEdgeEffect.isFinished) {
+      topEdgeEffect.setSize(width, height)
+      if (topEdgeEffect.draw(canvas)) needsInvalidate = true
+    }
+    if (!bottomEdgeEffect.isFinished) {
+      val save = canvas.save()
+      canvas.translate(width.toFloat(), height.toFloat())
+      canvas.rotate(180f)
+      bottomEdgeEffect.setSize(width, height)
+      if (bottomEdgeEffect.draw(canvas)) needsInvalidate = true
+      canvas.restoreToCount(save)
+    }
+    if (needsInvalidate) postInvalidateOnAnimation()
+  }
+
+  /** Transient font-size readout while pinch-zooming. */
+  private fun drawZoomPill(canvas: Canvas) {
+    if (!zoomActive && SystemClock.uptimeMillis() >= zoomPillHiddenAt) return
+    val label = "${fontSizeDp.roundToInt()} pt"
+    paint.typeface = boldTypeface
+    paint.textSize = 13f * density
+    paint.textAlign = Paint.Align.CENTER
+    paint.isUnderlineText = false
+    paint.isStrikeThruText = false
+    val textW = paint.measureText(label)
+    val padX = 14f * density
+    val padY = 8f * density
+    val cx = width * 0.5f
+    val cy = 36f * density
+    val halfW = textW * 0.5f + padX
+    val halfH = 10f * density + padY
+    paint.style = Paint.Style.FILL
+    paint.color = JUMP_PILL_BG
+    canvas.drawRoundRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH, halfH, halfH, paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = max(1f, density)
+    paint.color = JUMP_PILL_BORDER
+    canvas.drawRoundRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH, halfH, halfH, paint)
+    paint.style = Paint.Style.FILL
+    paint.color = HANDLE_COLOR
+    canvas.drawText(label, cx, cy + 4.5f * density, paint)
+    paint.textAlign = Paint.Align.LEFT
+    paint.textSize = fontSizeDp * density
+  }
+
   // ---------------------------------------------------------------------------
   // Touch
   // ---------------------------------------------------------------------------
@@ -756,6 +965,21 @@ class TerminalCanvasView(context: Context) : View(context) {
     velocityTracker?.addMovement(event)
     lastEvent?.recycle()
     lastEvent = MotionEvent.obtain(event)
+    if (event.pointerCount > 1 || zoomActive) {
+      scaleDetector.onTouchEvent(event)
+      if (zoomActive || touchMode == TouchMode.ZOOM) {
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+          touchActive = false
+          touchMode = TouchMode.NONE
+          releaseGesture(event)
+          velocityTracker?.recycle()
+          velocityTracker = null
+        }
+        return true
+      }
+    } else {
+      scaleDetector.onTouchEvent(event)
+    }
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         val wasFlinging = !scroller.isFinished
@@ -769,6 +993,11 @@ class TerminalCanvasView(context: Context) : View(context) {
         lastTouchX = event.x
         lastTouchY = event.y
         wheelRemainder = 0f
+        if (jumpPillVisible && hypot(event.x - jumpPillCenterX, event.y - jumpPillCenterY) <= jumpPillRadius + 8f * density) {
+          touchMode = TouchMode.JUMP_PILL
+          claimGesture(event)
+          return true
+        }
         touchMode = if (wasFlinging) TouchMode.IGNORED else TouchMode.PENDING
         val handle = if (selectionActive) handleAt(current, event.x, event.y) else 0
         if (handle != 0) {
@@ -816,7 +1045,20 @@ class TerminalCanvasView(context: Context) : View(context) {
         }
         when (touchMode) {
           TouchMode.SCROLL -> {
-            scrollByRows((lastTouchY - y) / cellHeightPx.toDouble())
+            val dy = lastTouchY - y
+            val beforeTop = viewTop(current)
+            val tail = tailTop(current)
+            scrollByRows(dy / cellHeightPx.toDouble())
+            if (tail > 0.5 && height > 0) {
+              val pull = abs(dy) / height.toFloat()
+              if (beforeTop <= 0.01 && dy < 0f) {
+                topEdgeEffect.onPull(pull, (x / max(1, width)).coerceIn(0f, 1f))
+                postInvalidateOnAnimation()
+              } else if (beforeTop >= tail - 0.01 && dy > 0f) {
+                bottomEdgeEffect.onPull(pull, 1f - (x / max(1, width)).coerceIn(0f, 1f))
+                postInvalidateOnAnimation()
+              }
+            }
             lastTouchY = y
           }
           TouchMode.WHEEL -> {
@@ -847,9 +1089,20 @@ class TerminalCanvasView(context: Context) : View(context) {
         autoScrollLastNanos = 0L
         lastDragColumn = -1
         lastDragRow = -1
+        dismissMagnifier()
+        topEdgeEffect.onRelease()
+        bottomEdgeEffect.onRelease()
         val mode = touchMode
         touchMode = TouchMode.NONE
         when (mode) {
+          TouchMode.JUMP_PILL -> {
+            if (jumpPillVisible && hypot(event.x - jumpPillCenterX, event.y - jumpPillCenterY) <= jumpPillRadius + 16f * density) {
+              following = true
+              flingDirection = 0
+              scroller.forceFinished(true)
+              performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            }
+          }
           TouchMode.PENDING -> onTap(engine, current, event.x, event.y)
           TouchMode.SCROLL, TouchMode.WHEEL -> {
             val tracker = velocityTracker
@@ -876,6 +1129,9 @@ class TerminalCanvasView(context: Context) : View(context) {
         autoScrollLastNanos = 0L
         lastDragColumn = -1
         lastDragRow = -1
+        dismissMagnifier()
+        topEdgeEffect.onRelease()
+        bottomEdgeEffect.onRelease()
         if (touchMode == TouchMode.SELECT || touchMode == TouchMode.HANDLE) showActionMode()
         touchMode = TouchMode.NONE
         handleFixed = null
@@ -887,6 +1143,55 @@ class TerminalCanvasView(context: Context) : View(context) {
       }
     }
     return true
+  }
+
+  /** Handles physical mouse/trackpad scroll wheel and secondary/middle clicks (DeX, tablets, BT mice). */
+  override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+    val engine = nativeEngine ?: return super.onGenericMotionEvent(event)
+    if (!event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(event)
+    val current = engine.displayFrame()
+    when (event.actionMasked) {
+      MotionEvent.ACTION_SCROLL -> {
+        val vscroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+        if (vscroll != 0f) {
+          if (current.alternate || current.mouseTracking) {
+            wheel(engine, current, vscroll * cellHeightPx * WHEEL_ROWS_PER_TICK, event.x, event.y)
+          } else {
+            scrollByRows((-vscroll * MOUSE_WHEEL_SCROLL_ROWS).toDouble())
+            scrollbarShownAt = SystemClock.uptimeMillis()
+          }
+          return true
+        }
+      }
+      MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+        val pressed = event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS
+        val btn = when (event.actionButton) {
+          MotionEvent.BUTTON_SECONDARY -> MOUSE_RIGHT
+          MotionEvent.BUTTON_TERTIARY -> MOUSE_MIDDLE
+          else -> 0
+        }
+        if (btn != 0) {
+          if (current.mouseTracking) {
+            val (column, screenRow) = cellAt(current, event.x, event.y)
+            val row = screenRow - current.activeTop
+            if (row in 0 until current.rows) {
+              val bytes = engine.withNativeHandle { h ->
+                TerminalPtyJni.nativeEngineEncodeMouse(
+                  h, column.toFloat(), row.toFloat(), btn, if (pressed) MOUSE_PRESS else MOUSE_RELEASE, 0,
+                )
+              }
+              if (bytes != null && bytes.isNotEmpty()) {
+                nativeSessionId?.let { NativeTerminalEngineRegistry.writeInput(it, bytes, userInput = false) }
+              }
+            }
+          } else if (pressed && btn == MOUSE_RIGHT) {
+            pasteClipboard(engine)
+          }
+          return true
+        }
+      }
+    }
+    return super.onGenericMotionEvent(event)
   }
 
   /** Takes the gesture from React Native's responders and any scrolling parent. */
@@ -950,7 +1255,16 @@ class TerminalCanvasView(context: Context) : View(context) {
       flingDirection = 0
     } else {
       val tail = tailTop(current)
-      val next = (scroller.currY / cellHeightPx.toDouble()).coerceIn(0.0, max(0.0, tail))
+      val raw = scroller.currY / cellHeightPx.toDouble()
+      val next = raw.coerceIn(0.0, max(0.0, tail))
+      val velocity = abs(scroller.currVelocity).roundToInt()
+      if (tail > 0.5 && velocity > 0) {
+        if (raw <= 0.0 && flingDirection < 0 && topEdgeEffect.isFinished) {
+          topEdgeEffect.onAbsorb(velocity)
+        } else if (raw >= tail - FOLLOW_EPSILON_ROWS && flingDirection > 0 && bottomEdgeEffect.isFinished) {
+          bottomEdgeEffect.onAbsorb(velocity)
+        }
+      }
       following = next >= tail - FOLLOW_EPSILON_ROWS
       scrollTop = next
       if (following) {
@@ -1065,9 +1379,15 @@ class TerminalCanvasView(context: Context) : View(context) {
     val targetX = if (handleDrag) x + handleOffsetX else x
     val targetY = if (handleDrag) y + handleOffsetY else y
     val (column, screenRow) = cellAt(current, targetX.coerceAtLeast(0f), targetY.coerceIn(0f, height - 1f))
+    showMagnifier(targetX.coerceIn(0f, width.toFloat()), targetY.coerceIn(0f, height.toFloat()))
     if (column == lastDragColumn && screenRow == lastDragRow) return
     lastDragColumn = column
     lastDragRow = screenRow
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+      performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE)
+    } else {
+      performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
     if (handleDrag) {
       engine.selectRange(fixed[0], fixed[1], column, screenRow)
     } else {
@@ -1079,6 +1399,28 @@ class TerminalCanvasView(context: Context) : View(context) {
         else -> engine.selectRange(start[0], start[1], end[0], end[1])
       }
     }
+  }
+
+  private fun showMagnifier(x: Float, y: Float) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || width <= 0 || height <= 0) return
+    val mag = magnifier ?: createMagnifier().also { magnifier = it }
+    runCatching { mag.show(x, y) }
+  }
+
+  private fun createMagnifier(): Magnifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    Magnifier.Builder(this)
+      .setSize((108f * density).roundToInt(), (48f * density).roundToInt())
+      .setInitialZoom(1.6f)
+      .setDefaultSourceToMagnifierOffset(0, -(64f * density).roundToInt())
+      .build()
+  } else {
+    @Suppress("DEPRECATION")
+    Magnifier(this)
+  }
+
+  private fun dismissMagnifier() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+    magnifier?.let { runCatching { it.dismiss() } }
   }
 
   private fun before(column: Int, row: Int, otherColumn: Int, otherRow: Int): Boolean =
@@ -1143,6 +1485,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     lastDragRow = -1
     autoScrollRowsPerSec = 0.0
     autoScrollLastNanos = 0L
+    dismissMagnifier()
     if (touchMode == TouchMode.SELECT || touchMode == TouchMode.HANDLE) touchMode = TouchMode.IGNORED
     setSelectionActive(false)
     actionMode?.let {
@@ -1172,11 +1515,19 @@ class TerminalCanvasView(context: Context) : View(context) {
   private val selectionToolbar = object : ActionMode.Callback2() {
     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
       menu.add(Menu.NONE, MENU_COPY, 0, android.R.string.copy).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-      menu.add(Menu.NONE, MENU_SELECT_ALL, 1, android.R.string.selectAll).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+      menu.add(Menu.NONE, MENU_OPEN, 1, "Open").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+      menu.add(Menu.NONE, MENU_SHARE, 2, "Share").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+      menu.add(Menu.NONE, MENU_SELECT_ALL, 3, android.R.string.selectAll).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+      menu.add(Menu.NONE, MENU_PASTE, 4, android.R.string.paste).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
       return true
     }
 
-    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+      val text = nativeEngine?.selectionText()?.trim().orEmpty()
+      menu.findItem(MENU_OPEN)?.isVisible = text.isNotEmpty() && NativeTerminalLinks.isTrustedUrl(text)
+      menu.findItem(MENU_SHARE)?.isVisible = text.isNotEmpty()
+      return true
+    }
 
     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
       val engine = nativeEngine ?: return false
@@ -1185,11 +1536,28 @@ class TerminalCanvasView(context: Context) : View(context) {
           copyToClipboard(engine.selectionText().orEmpty())
           clearSelection()
         }
+        MENU_OPEN -> {
+          val url = engine.selectionText()?.trim().orEmpty()
+          if (url.isNotEmpty() && NativeTerminalLinks.isTrustedUrl(url)) {
+            emit(EVENT_LINK, false, Arguments.createMap().apply { putString("url", url) })
+          }
+          clearSelection()
+        }
+        MENU_SHARE -> {
+          val text = engine.selectionText().orEmpty()
+          if (text.isNotEmpty()) shareText(text)
+          clearSelection()
+        }
         MENU_SELECT_ALL -> {
           engine.selectAll()
           pendingSelectionBounds = null
+          mode.invalidate()
           mode.invalidateContentRect()
           invalidate()
+        }
+        MENU_PASTE -> {
+          pasteClipboard(engine)
+          clearSelection()
         }
         else -> return false
       }
@@ -1230,6 +1598,26 @@ class TerminalCanvasView(context: Context) : View(context) {
     if (copied && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
       Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
     }
+  }
+
+  private fun shareText(text: String) {
+    runCatching {
+      val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+      }
+      val chooser = Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(chooser)
+    }
+  }
+
+  private fun pasteClipboard(engine: NativeTerminalEngine) {
+    val id = nativeSessionId ?: return
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    val text = runCatching { clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
+    if (text.isNullOrEmpty()) return
+    val bytes = engine.withNativeHandle { h -> TerminalPtyJni.nativeEngineEncodePaste(h, text) } ?: return
+    if (bytes.isNotEmpty()) NativeTerminalEngineRegistry.writeInput(id, bytes)
   }
 
   // ---------------------------------------------------------------------------
@@ -1442,6 +1830,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     // one cursor walks them alongside the cells. A linked cell only swaps its
     // (foreground, flags) style key, keeping links and plain text batched.
     var linkIndex = 0
+    var rowHasDecorations = false
     // Scrollback rows keep the width they were captured at.
     val columns = min(frameColumns, line.columns)
     drawNativeBackgrounds(canvas, line, columns, defaultBackground, cellWidth, rowTop, rowTop + cellHeight)
@@ -1449,19 +1838,21 @@ class TerminalCanvasView(context: Context) : View(context) {
       val width = line.width[column].toInt()
       if (width <= 0) continue
       while (linkIndex < rowLinks.size && rowLinks[linkIndex + 1] <= column) linkIndex += 2
+      val rawFlags = line.flags[column]
       val linked = (linkIndex < rowLinks.size && rowLinks[linkIndex] <= column) ||
-        line.flags[column] and NativeTerminalEngine.FLAG_HYPERLINK != 0
-      val cellFlags = if (linked) {
-        (line.flags[column] and NATIVE_STYLE_FLAGS) or NativeTerminalEngine.FLAG_UNDERLINE
-      } else {
-        line.flags[column] and NATIVE_STYLE_FLAGS
-      }
+        rawFlags and NativeTerminalEngine.FLAG_HYPERLINK != 0
+      val hasUnderline = linked || rawFlags and NativeTerminalEngine.FLAG_UNDERLINE != 0
+      val hasOverline = line.hasOverline(column)
+      if (hasUnderline || hasOverline) rowHasDecorations = true
+      // Underlines & overlines are drawn as crisp vector passes below so
+      // undercurl / double / dotted / dashed and SGR 58 colors work cleanly.
+      val cellFlags = rawFlags and NATIVE_TEXT_STYLE_FLAGS
       val cellForeground = if (linked) linkForeground else line.foreground[column]
-      val invisible = line.flags[column] and NativeTerminalEngine.FLAG_INVISIBLE != 0
+      val invisible = rawFlags and NativeTerminalEngine.FLAG_INVISIBLE != 0
       val text = line.text[column]
       val blank = invisible || text.isEmpty() || text == " "
-      if (blank && cellFlags and NATIVE_LINE_FLAGS == 0) {
-        if (runText.isNotEmpty() && runFlags and NATIVE_LINE_FLAGS == 0 &&
+      if (blank && cellFlags and NativeTerminalEngine.FLAG_STRIKETHROUGH == 0) {
+        if (runText.isNotEmpty() && runFlags and NativeTerminalEngine.FLAG_STRIKETHROUGH == 0 &&
           runStartColumn + runText.length + pendingSpaces == column
         ) {
           pendingSpaces += width
@@ -1487,7 +1878,7 @@ class TerminalCanvasView(context: Context) : View(context) {
       } else {
         flushRun()
         val drawColor = if (cellFlags and NativeTerminalEngine.FLAG_DIM != 0) withAlpha(cellForeground, 0x80) else cellForeground
-        val drewBox = width == 1 && text.length == 1 && cellFlags and NATIVE_LINE_FLAGS == 0 &&
+        val drewBox = width == 1 && text.length == 1 && cellFlags and NativeTerminalEngine.FLAG_STRIKETHROUGH == 0 &&
           TerminalBoxDrawing.draw(canvas, paint, text[0], column * cellWidth, rowTop, cellWidth, cellHeight, drawColor, density)
         if (!drewBox) {
           drawNativeText(canvas, text, column * cellWidth, baseline, cellForeground, cellFlags)
@@ -1495,6 +1886,155 @@ class TerminalCanvasView(context: Context) : View(context) {
       }
     }
     flushRun()
+    if (rowHasDecorations) {
+      drawNativeDecorations(canvas, line, rowLinks, columns, cellWidth, cellHeight, rowTop, baseline)
+    }
+  }
+
+  /** Draws SGR 4:1..4:5 underlines (single, double, curly, dotted, dashed), SGR 58 underline colors, and overlines. */
+  private fun drawNativeDecorations(
+    canvas: Canvas,
+    line: NativeTerminalEngine.FrameRow,
+    rowLinks: IntArray,
+    columns: Int,
+    cellWidth: Float,
+    cellHeight: Float,
+    rowTop: Float,
+    baseline: Float,
+  ) {
+    val ulColors = line.underlineColor
+    val stroke = max(1f, density * 0.9f)
+    val ulY = min(rowTop + cellHeight - stroke * 1.5f, baseline + max(2f, density * 1.8f))
+    val olY = rowTop + stroke * 0.6f
+    var linkIndex = 0
+
+    var ulStart = -1
+    var ulEnd = -1
+    var ulStyle = NativeTerminalEngine.UNDERLINE_NONE
+    var ulColor = 0
+
+    fun flushUnderline() {
+      if (ulStart < 0 || ulEnd <= ulStart) return
+      drawUnderlineSpan(canvas, ulStart * cellWidth, ulEnd * cellWidth, ulY, stroke, ulStyle, ulColor)
+      ulStart = -1
+    }
+
+    var olStart = -1
+    var olEnd = -1
+    var olColor = 0
+
+    fun flushOverline() {
+      if (olStart < 0 || olEnd <= olStart) return
+      paint.style = Paint.Style.STROKE
+      paint.strokeWidth = stroke
+      paint.color = olColor
+      canvas.drawLine(olStart * cellWidth, olY, olEnd * cellWidth, olY, paint)
+      paint.style = Paint.Style.FILL
+      olStart = -1
+    }
+
+    for (column in 0 until columns) {
+      val width = line.width[column].toInt()
+      if (width <= 0) continue
+      while (linkIndex < rowLinks.size && rowLinks[linkIndex + 1] <= column) linkIndex += 2
+      val rawFlags = line.flags[column]
+      val linked = (linkIndex < rowLinks.size && rowLinks[linkIndex] <= column) ||
+        rawFlags and NativeTerminalEngine.FLAG_HYPERLINK != 0
+      val style = if (rawFlags and NativeTerminalEngine.FLAG_UNDERLINE != 0) {
+        line.underlineStyle(column)
+      } else if (linked) {
+        NativeTerminalEngine.UNDERLINE_SINGLE
+      } else {
+        NativeTerminalEngine.UNDERLINE_NONE
+      }
+      val fg = if (linked) linkForeground else line.foreground[column]
+      val dimFg = if (rawFlags and NativeTerminalEngine.FLAG_DIM != 0) withAlpha(fg, 0x80) else fg
+      val explicitUl = ulColors?.get(column) ?: 0
+      val color = if (linked) linkForeground else if (explicitUl != 0) explicitUl else dimFg
+
+      if (style != NativeTerminalEngine.UNDERLINE_NONE) {
+        if (ulStart >= 0 && (style != ulStyle || color != ulColor || column != ulEnd)) flushUnderline()
+        if (ulStart < 0) {
+          ulStart = column
+          ulStyle = style
+          ulColor = color
+        }
+        ulEnd = column + width
+      } else if (ulStart >= 0) {
+        flushUnderline()
+      }
+
+      if (line.hasOverline(column)) {
+        if (olStart >= 0 && (dimFg != olColor || column != olEnd)) flushOverline()
+        if (olStart < 0) {
+          olStart = column
+          olColor = dimFg
+        }
+        olEnd = column + width
+      } else if (olStart >= 0) {
+        flushOverline()
+      }
+    }
+    flushUnderline()
+    flushOverline()
+  }
+
+  private fun drawUnderlineSpan(
+    canvas: Canvas,
+    left: Float,
+    right: Float,
+    y: Float,
+    stroke: Float,
+    style: Int,
+    color: Int,
+  ) {
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = stroke
+    paint.strokeCap = Paint.Cap.BUTT
+    paint.color = color
+    when (style) {
+      NativeTerminalEngine.UNDERLINE_DOUBLE -> {
+        val gap = max(2f, density * 1.5f)
+        canvas.drawLine(left, y - gap * 0.5f, right, y - gap * 0.5f, paint)
+        canvas.drawLine(left, y + gap * 0.5f, right, y + gap * 0.5f, paint)
+      }
+      NativeTerminalEngine.UNDERLINE_CURLY -> {
+        val amp = max(1.6f, density * 1.15f)
+        val halfWave = max(3f, density * 2.5f)
+        underlinePath.rewind()
+        underlinePath.moveTo(left, y)
+        var x = left
+        var dir = -1f
+        while (x < right) {
+          val nextX = min(x + halfWave, right)
+          val midX = (x + nextX) * 0.5f
+          underlinePath.quadTo(midX, y + amp * dir, nextX, y)
+          x = nextX
+          dir = -dir
+        }
+        canvas.drawPath(underlinePath, paint)
+      }
+      NativeTerminalEngine.UNDERLINE_DOTTED -> {
+        val step = max(3f, density * 2.2f)
+        paint.style = Paint.Style.FILL
+        var x = left
+        while (x < right) {
+          canvas.drawRect(x, y - stroke * 0.5f, min(x + stroke, right), y + stroke * 0.5f, paint)
+          x += step
+        }
+      }
+      NativeTerminalEngine.UNDERLINE_DASHED -> {
+        val dash = max(4f, density * 3.5f)
+        val gap = max(2.5f, density * 2f)
+        var x = left
+        while (x < right) {
+          canvas.drawLine(x, y, min(x + dash, right), y, paint)
+          x += dash + gap
+        }
+      }
+      else -> canvas.drawLine(left, y, right, y, paint)
+    }
+    paint.style = Paint.Style.FILL
   }
 
   private fun drawNativeText(canvas: Canvas, text: CharSequence, x: Float, baseline: Float, foreground: Int, flags: Int) {
@@ -1650,16 +2190,27 @@ class TerminalCanvasView(context: Context) : View(context) {
     const val EVENT_LINK = "topTerminalLink"
     const val EVENT_TAP = "topTerminalTap"
     const val EVENT_SELECTION = "topTerminalSelection"
+    const val EVENT_FONT_SCALE = "topTerminalFontScale"
 
     private const val NATIVE_CURSOR_HIDE_GRACE_MS = 120L
     private const val CURSOR_BLINK_MS = 530L
+    private const val BELL_HAPTIC_COOLDOWN_MS = 150L
     private const val LOADING_SPIN_PERIOD_MS = 1200L
+    private const val ZOOM_PILL_HOLD_MS = 900L
+    private const val MIN_FONT_SIZE_DP = 8f
+    private const val MAX_FONT_SIZE_DP = 22f
+    private const val FONT_MEASURE_SAMPLE = "MMMMMMMMMMMMMMMMMMMM"
     private const val SYMBOLS_FONT_ASSET = "fonts/TerminalSymbols.ttf"
     private const val CURSOR_COLOR = 0x73F2F4F5
     /** Brand green (#80EB12) at about 35% so the text stays readable. */
     private const val SELECTION_COLOR = 0x5980EB12
     private const val HANDLE_COLOR = 0xFF80EB12.toInt()
     private const val SCROLLBAR_COLOR = 0xFFF2F4F5.toInt()
+    private const val JUMP_PILL_BG = 0xD914191B.toInt()
+    private const val JUMP_PILL_BORDER = 0xFF30383B.toInt()
+    private const val JUMP_PILL_RADIUS_DP = 20f
+    private const val JUMP_PILL_MARGIN_DP = 14f
+    private const val JUMP_PILL_THRESHOLD_ROWS = 2.0
     private const val HANDLE_RADIUS_DP = 10f
     private const val HANDLE_TOUCH_DP = 28f
     private const val SCROLLBAR_WIDTH_DP = 3f
@@ -1672,14 +2223,20 @@ class TerminalCanvasView(context: Context) : View(context) {
     private const val AUTO_SCROLL_MIN_ROWS_PER_SEC = 10.0
     private const val AUTO_SCROLL_MAX_ROWS_PER_SEC = 36.0
     private const val WHEEL_ROWS_PER_TICK = 1.5f
+    private const val MOUSE_WHEEL_SCROLL_ROWS = 3f
     private const val MAX_TICKS_PER_FRAME = 8
     private const val MENU_COPY = 1
     private const val MENU_SELECT_ALL = 2
+    private const val MENU_OPEN = 3
+    private const val MENU_SHARE = 4
+    private const val MENU_PASTE = 5
 
     // libghostty input enums (mouse/event.h, key/event.h).
     private const val MOUSE_PRESS = 0
     private const val MOUSE_RELEASE = 1
     private const val MOUSE_LEFT = 1
+    private const val MOUSE_RIGHT = 2
+    private const val MOUSE_MIDDLE = 3
     private const val MOUSE_WHEEL_UP = 4
     private const val MOUSE_WHEEL_DOWN = 5
     private const val KEY_PRESS = 1
@@ -1690,6 +2247,7 @@ class TerminalCanvasView(context: Context) : View(context) {
 
     private const val NATIVE_STYLE_FLAGS = NativeTerminalEngine.FLAG_BOLD or NativeTerminalEngine.FLAG_ITALIC or
       NativeTerminalEngine.FLAG_DIM or NativeTerminalEngine.FLAG_UNDERLINE or NativeTerminalEngine.FLAG_STRIKETHROUGH
-    private const val NATIVE_LINE_FLAGS = NativeTerminalEngine.FLAG_UNDERLINE or NativeTerminalEngine.FLAG_STRIKETHROUGH
+    private const val NATIVE_TEXT_STYLE_FLAGS = NativeTerminalEngine.FLAG_BOLD or NativeTerminalEngine.FLAG_ITALIC or
+      NativeTerminalEngine.FLAG_DIM or NativeTerminalEngine.FLAG_STRIKETHROUGH
   }
 }

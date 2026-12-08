@@ -73,6 +73,7 @@ class TerminalCanvasViewManager : SimpleViewManager<TerminalCanvasView>() {
       .put(TerminalCanvasView.EVENT_LINK, MapBuilder.of("registrationName", "onTerminalLink"))
       .put(TerminalCanvasView.EVENT_TAP, MapBuilder.of("registrationName", "onTerminalTap"))
       .put(TerminalCanvasView.EVENT_SELECTION, MapBuilder.of("registrationName", "onTerminalSelection"))
+      .put(TerminalCanvasView.EVENT_FONT_SCALE, MapBuilder.of("registrationName", "onTerminalFontScale"))
       .build()
       .toMutableMap()
 

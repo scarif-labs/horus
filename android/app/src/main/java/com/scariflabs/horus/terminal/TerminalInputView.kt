@@ -309,6 +309,26 @@ class TerminalInputView(context: ThemedReactContext) : EditText(context), ReactP
       if (pressed) pasteClipboard(id)
       return true
     }
+    if (event.keyCode == KeyEvent.KEYCODE_C && event.isCtrlPressed && event.isShiftPressed) {
+      val engine = NativeTerminalEngineRegistry.get(id)
+      val selected = engine?.selectionText()
+      if (!selected.isNullOrEmpty()) {
+        if (pressed) {
+          copyClipboard(selected)
+          engine.clearSelection()
+        }
+        return true
+      }
+    }
+    if ((event.keyCode == KeyEvent.KEYCODE_PAGE_UP || event.keyCode == KeyEvent.KEYCODE_PAGE_DOWN) &&
+      event.isShiftPressed && !event.isCtrlPressed && !event.isAltPressed
+    ) {
+      if (pressed) {
+        NativeTerminalEngineRegistry.get(id)
+          ?.requestHalfPageScroll(if (event.keyCode == KeyEvent.KEYCODE_PAGE_UP) -1 else 1)
+      }
+      return true
+    }
     val typedMeta = event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK or KeyEvent.META_META_MASK).inv()
     val key = TerminalHardwareKeys.key(event.keyCode, event.metaState, event.getUnicodeChar(typedMeta), event.getUnicodeChar(0)) ?: return false
     val engine = NativeTerminalEngineRegistry.get(id) ?: return false
@@ -332,6 +352,60 @@ class TerminalInputView(context: ThemedReactContext) : EditText(context), ReactP
     event.deviceId != KeyCharacterMap.VIRTUAL_KEYBOARD &&
       event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0 &&
       event.isFromSource(InputDevice.SOURCE_KEYBOARD)
+
+  private fun copyClipboard(text: String) {
+    runCatching {
+      val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
+      clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Terminal", text))
+    }
+  }
+
+  /**
+   * Encodes an on-screen toolbar key (arrows, Esc, Tab, Return) through
+   * libghostty's key encoder so DECCKM application cursor keys and the Kitty
+   * keyboard protocol work identically to a physical keyboard.
+   */
+  fun sendEncodedToolbarKey(keyName: String, ctrl: Boolean, alt: Boolean) {
+    if (!terminalEnabled) return
+    val id = sessionId ?: return
+    val keyCode = when (keyName) {
+      "up" -> KeyEvent.KEYCODE_DPAD_UP
+      "down" -> KeyEvent.KEYCODE_DPAD_DOWN
+      "left" -> KeyEvent.KEYCODE_DPAD_LEFT
+      "right" -> KeyEvent.KEYCODE_DPAD_RIGHT
+      "esc" -> KeyEvent.KEYCODE_ESCAPE
+      "tab" -> KeyEvent.KEYCODE_TAB
+      "enter" -> KeyEvent.KEYCODE_ENTER
+      else -> return
+    }
+    val ghosttyKey = TerminalHardwareKeys.ghosttyKey(keyCode)
+    var mods = 0
+    if (ctrl) mods = mods or TerminalHardwareKeys.MOD_CTRL
+    if (alt) mods = mods or TerminalHardwareKeys.MOD_ALT
+    val engine = NativeTerminalEngineRegistry.get(id)
+    val bytes = engine?.withNativeHandle { h ->
+      TerminalPtyJni.nativeEngineEncodeKeyEvent(h, ghosttyKey, mods, 0, 0, TerminalHardwareKeys.ACTION_PRESS, null)
+    } ?: fallbackToolbarKeyBytes(keyName, ctrl, alt)
+    clearSilently()
+    if (bytes != null && bytes.isNotEmpty()) {
+      NativeTerminalEngineRegistry.writeInput(id, bytes, userInput = true)
+    }
+  }
+
+  private fun fallbackToolbarKeyBytes(keyName: String, ctrl: Boolean, alt: Boolean): ByteArray? {
+    val modifier = (if (ctrl) 4 else 0) + (if (alt) 2 else 0)
+    val seq = when (keyName) {
+      "up" -> if (modifier == 0) "\u001b[A" else "\u001b[1;${modifier + 1}A"
+      "down" -> if (modifier == 0) "\u001b[B" else "\u001b[1;${modifier + 1}B"
+      "right" -> if (modifier == 0) "\u001b[C" else "\u001b[1;${modifier + 1}C"
+      "left" -> if (modifier == 0) "\u001b[D" else "\u001b[1;${modifier + 1}D"
+      "esc" -> "\u001b"
+      "tab" -> "\t"
+      "enter" -> if (alt) "\u001b\r" else "\r"
+      else -> return null
+    }
+    return seq.toByteArray(StandardCharsets.UTF_8)
+  }
 
   private fun pasteClipboard(id: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return

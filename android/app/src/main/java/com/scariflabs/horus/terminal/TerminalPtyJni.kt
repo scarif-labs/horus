@@ -119,6 +119,9 @@ object TerminalPtyJni {
   /** Encodes paste data per terminal modes (bracketed paste). */
   external fun nativeEngineEncodePaste(handle: Long, text: String): ByteArray
 
+  /** Encodes focus gained/lost (CSI I / CSI O) when mode 1004 is enabled, else null. */
+  external fun nativeEngineEncodeFocus(handle: Long, focused: Boolean): ByteArray?
+
   /** Formats terminal contents as plain text (unwrap, trim). */
   external fun nativeEngineGetFormattedText(handle: Long, unwrap: Boolean, trim: Boolean): String?
 
