@@ -410,10 +410,10 @@ class ProotSessionLauncher(
       // (Claude Code, npm) print bare URLs that wrapping can cut in two.
       add("FORCE_HYPERLINK=1")
       if (toolchainTarget == TerminalRuntimeContract.TOOLCHAIN_TARGET_CLAUDE) {
-        // Claude's fullscreen alternate buffer owns its own sparse viewport
-        // and bypasses terminal scrollback. Keep conversation output in the
-        // normal buffer so Horus can render and scroll the complete history.
-        add("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1")
+        // Use Claude Code's fullscreen alternate-screen renderer so terminal
+        // resizes (pinch-to-zoom, keyboard transitions) repaint cleanly instead
+        // of stacking duplicated inline snapshots into the scrollback buffer.
+        add("CLAUDE_CODE_NO_FLICKER=1")
       }
       toolchainTarget?.let { add("HORUS_TOOLCHAIN_TARGET=$it") }
       // Do not shadow Alpine's real BusyBox applets: both `top` and

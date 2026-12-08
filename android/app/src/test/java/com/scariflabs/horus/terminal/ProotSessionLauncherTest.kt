@@ -599,6 +599,8 @@ class ProotSessionLauncherTest {
       assertTrue(launch.argv.last().contains("provision-stage"))
       assertTrue(launch.environment.contains("HOME=/root"))
       assertTrue(launch.environment.contains("HORUS_TOOLCHAIN_TARGET=claude"))
+      assertTrue(launch.environment.contains("CLAUDE_CODE_NO_FLICKER=1"))
+      assertFalse(launch.environment.contains("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1"))
       assertFalse(launch.environment.contains("HORUS_BOOTSTRAP=1"))
     } finally {
       base.deleteRecursively()
