@@ -143,6 +143,10 @@ class TerminalCanvasView(context: Context) : View(context) {
   private var lastMetaHasContent: Boolean? = null
   private var lastMetaMouseTracking: Boolean? = null
   private var lastMetaMouseSgr: Boolean? = null
+  private var lastSearchJumpSerial = 0
+  private var lastSearchActive = false
+  private var lastSearchTotal = -1
+  private var lastSearchIndex = -2
   private var nativeCursorHiddenAt = 0L
   private var nativeCursorLastRow = -1
   private var nativeCursorLastColumn = -1
@@ -299,6 +303,10 @@ class TerminalCanvasView(context: Context) : View(context) {
     lastMetaHasContent = null
     lastMetaMouseTracking = null
     lastMetaMouseSgr = null
+    lastSearchJumpSerial = 0
+    lastSearchActive = false
+    lastSearchTotal = -1
+    lastSearchIndex = -2
     nativeCursorHiddenAt = 0L
     nativeCursorLastRow = -1
     nativeCursorLastColumn = -1
@@ -383,6 +391,16 @@ class TerminalCanvasView(context: Context) : View(context) {
   fun setRunning(value: Boolean) {
     running = value
     invalidate()
+  }
+
+  /** Sets or clears the scrollback search needle (runs off the UI thread). */
+  fun setSearchQuery(query: String?) {
+    nativeEngine?.setSearchQuery(query)
+  }
+
+  /** Steps to the next older ([older]=true) or newer search match. */
+  fun stepSearch(older: Boolean) {
+    nativeEngine?.stepSearch(older)
   }
 
   /** React Native asks to drop the selection (Back) by bumping this counter. */
@@ -639,6 +657,18 @@ class TerminalCanvasView(context: Context) : View(context) {
       }
     }
     if (frame.selectionBounds != null) pendingSelectionBounds = null
+    if (frame.searchJumpSerial != lastSearchJumpSerial) {
+      lastSearchJumpSerial = frame.searchJumpSerial
+      if (frame.searchActive && frame.searchTargetRow >= 0 && !frame.alternate) {
+        val tail = tailTop(frame)
+        val desired = (frame.searchTargetRow - visibleRows * 0.4).coerceIn(0.0, max(0.0, tail))
+        following = desired >= tail - FOLLOW_EPSILON_ROWS
+        scrollTop = desired
+        flingDirection = 0
+        scroller.forceFinished(true)
+      }
+    }
+    notifySearchState(frame)
     if (selectionActive && frame.selection == null && frame !== selectionStartFrame &&
       touchMode != TouchMode.SELECT && touchMode != TouchMode.HANDLE
     ) {
@@ -657,6 +687,7 @@ class TerminalCanvasView(context: Context) : View(context) {
       val links = NativeTerminalLinks.rowLinks(frame.lines, index, wrappedLinkCache)
       drawNativeLine(canvas, frame.lines[index], links, frame.columns, background, cellWidth, cellHeight, y, y + baselineOffset)
     }
+    frame.searchMatches?.let { drawSearchMatches(canvas, frame, it, top, cellWidth, cellHeight) }
     frame.selection?.let { drawSelection(canvas, frame, it, top, cellWidth, cellHeight) }
     if (running && updateNativeCursor(frame) && nativeCursorLastRow in frame.lines.indices) {
       if (shouldShowCursorBlink(frame)) {
@@ -669,6 +700,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     if (selectionActive) drawHandles(canvas, frame, top, cellWidth, cellHeight)
     drawScrollbar(canvas, frame, top)
     drawJumpToBottomPill(canvas, frame, top)
+    drawProgressBar(canvas, frame)
     drawEdgeEffects(canvas)
     drawZoomPill(canvas)
   }
@@ -773,6 +805,87 @@ class TerminalCanvasView(context: Context) : View(context) {
     nativeCursorLastRow = -1
     nativeCursorLastColumn = -1
     return false
+  }
+
+  /** Highlights visible ghostty_search matches, distinguishing the currently selected match. */
+  private fun drawSearchMatches(
+    canvas: Canvas,
+    frame: NativeTerminalEngine.Frame,
+    matches: IntArray,
+    top: Double,
+    cellWidth: Float,
+    cellHeight: Float,
+  ) {
+    val viewHeight = height.toFloat()
+    var i = 0
+    while (i + 4 < matches.size) {
+      val startX = matches[i]
+      val startY = matches[i + 1]
+      val endX = matches[i + 2]
+      val endY = matches[i + 3]
+      val isSelected = matches[i + 4] != 0
+      i += 5
+      for (row in startY..endY) {
+        val y = ((row - top) * cellHeight).toFloat()
+        if (y + cellHeight <= 0f || y >= viewHeight) continue
+        val colStart = if (row == startY) startX else 0
+        val colEnd = (if (row == endY) endX else frame.columns - 1) + 1
+        if (colEnd <= colStart) continue
+        val left = colStart * cellWidth
+        val right = colEnd * cellWidth
+        paint.style = Paint.Style.FILL
+        paint.color = if (isSelected) SEARCH_SELECTED_FILL else SEARCH_MATCH_FILL
+        canvas.drawRect(left, y, right, y + cellHeight, paint)
+        if (isSelected) {
+          paint.style = Paint.Style.STROKE
+          paint.strokeWidth = max(1.5f, 1.4f * density)
+          paint.color = HANDLE_COLOR
+          canvas.drawRect(left, y, right, y + cellHeight, paint)
+          paint.style = Paint.Style.FILL
+        }
+      }
+    }
+  }
+
+  /** Slim native OSC 9;4 progress bar along the top edge of the terminal. */
+  private fun drawProgressBar(canvas: Canvas, frame: NativeTerminalEngine.Frame) {
+    val state = frame.progressState
+    if (state == NativeTerminalEngine.PROGRESS_NONE || width <= 0) return
+    val barHeight = PROGRESS_BAR_HEIGHT_DP * density
+    val accent = when (state) {
+      NativeTerminalEngine.PROGRESS_ERROR -> PROGRESS_ERROR_COLOR
+      NativeTerminalEngine.PROGRESS_PAUSE -> PROGRESS_PAUSE_COLOR
+      else -> HANDLE_COLOR
+    }
+    paint.style = Paint.Style.FILL
+    paint.color = withAlpha(accent, 0x2E)
+    canvas.drawRect(0f, 0f, width.toFloat(), barHeight, paint)
+    paint.color = accent
+    if (state == NativeTerminalEngine.PROGRESS_INDETERMINATE) {
+      val phase = (SystemClock.uptimeMillis() % PROGRESS_INDETERMINATE_MS) / PROGRESS_INDETERMINATE_MS.toFloat()
+      val segW = width * 0.32f
+      val left = -segW + (width + segW) * phase
+      canvas.drawRect(max(0f, left), 0f, min(width.toFloat(), left + segW), barHeight, paint)
+      postInvalidateOnAnimation()
+    } else {
+      val fraction = if (frame.progressPercent < 0) 1f else (frame.progressPercent.coerceIn(0, 100) / 100f)
+      canvas.drawRect(0f, 0f, width * fraction, barHeight, paint)
+    }
+  }
+
+  private fun notifySearchState(frame: NativeTerminalEngine.Frame) {
+    if (lastSearchActive == frame.searchActive &&
+      lastSearchTotal == frame.searchTotal &&
+      lastSearchIndex == frame.searchIndex
+    ) return
+    lastSearchActive = frame.searchActive
+    lastSearchTotal = frame.searchTotal
+    lastSearchIndex = frame.searchIndex
+    emit(EVENT_SEARCH_STATE, true, Arguments.createMap().apply {
+      putBoolean("active", frame.searchActive)
+      putInt("total", frame.searchTotal)
+      putInt("index", frame.searchIndex)
+    })
   }
 
   /** Tints the selected cells over the drawn text, one rect per row. */
@@ -2191,11 +2304,18 @@ class TerminalCanvasView(context: Context) : View(context) {
     const val EVENT_TAP = "topTerminalTap"
     const val EVENT_SELECTION = "topTerminalSelection"
     const val EVENT_FONT_SCALE = "topTerminalFontScale"
+    const val EVENT_SEARCH_STATE = "topTerminalSearchState"
 
     private const val NATIVE_CURSOR_HIDE_GRACE_MS = 120L
     private const val CURSOR_BLINK_MS = 530L
     private const val BELL_HAPTIC_COOLDOWN_MS = 150L
     private const val LOADING_SPIN_PERIOD_MS = 1200L
+    private const val PROGRESS_INDETERMINATE_MS = 1400L
+    private const val PROGRESS_BAR_HEIGHT_DP = 3f
+    private const val PROGRESS_ERROR_COLOR = 0xFFFF5555.toInt()
+    private const val PROGRESS_PAUSE_COLOR = 0xFFFFC800.toInt()
+    private const val SEARCH_MATCH_FILL = 0x55FFC800
+    private const val SEARCH_SELECTED_FILL = 0x8080EB12.toInt()
     private const val ZOOM_PILL_HOLD_MS = 900L
     private const val MIN_FONT_SIZE_DP = 8f
     private const val MAX_FONT_SIZE_DP = 22f

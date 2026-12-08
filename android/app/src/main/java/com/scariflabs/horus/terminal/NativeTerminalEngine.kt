@@ -217,6 +217,16 @@ internal class NativeTerminalEngine(
     TerminalPtyJni.nativeEngineEncodeFocus(h, focused)
   }
 
+  /** Sets (or clears with null/empty) the scrollback search query on the parser thread. */
+  fun setSearchQuery(query: String?) {
+    native?.setSearchQuery(query)
+  }
+
+  /** Steps to the next older ([older]=true) or newer match on the parser thread. */
+  fun stepSearch(older: Boolean) {
+    native?.stepSearch(older)
+  }
+
   private val pendingHalfPageScroll = AtomicInteger(0)
 
   /** Requests the attached canvas to scroll its scrollback by [halfPages] (negative = up). */
@@ -333,6 +343,17 @@ internal class NativeTerminalEngine(
     val selectionBounds: IntArray? = null,
     val bellCount: Int = 0,
     val cursorPasswordInput: Boolean = false,
+    /** OSC 9;4 progress bar state (PROGRESS_*). */
+    val progressState: Int = PROGRESS_NONE,
+    /** OSC 9;4 percentage 0..100, or -1 when omitted. */
+    val progressPercent: Int = -1,
+    val searchActive: Boolean = false,
+    val searchTotal: Int = 0,
+    val searchIndex: Int = -1,
+    val searchTargetRow: Int = -1,
+    val searchJumpSerial: Int = 0,
+    /** Visible search matches packed as 5 ints each: {startX, startY, endX, endY, isSelected}. */
+    val searchMatches: IntArray? = null,
   ) {
     /** Screen row of frame row [index]. */
     fun screenRow(index: Int): Int = viewportTop - overscanAbove + index
@@ -370,6 +391,11 @@ internal class NativeTerminalEngine(
     const val CURSOR_STYLE_BLOCK = 1
     const val CURSOR_STYLE_UNDERLINE = 2
     const val CURSOR_STYLE_BLOCK_HOLLOW = 3
+    const val PROGRESS_NONE = 0
+    const val PROGRESS_SET = 1
+    const val PROGRESS_ERROR = 2
+    const val PROGRESS_INDETERMINATE = 3
+    const val PROGRESS_PAUSE = 4
     const val DEFAULT_FOREGROUND = 0xFFF2F4F5.toInt()
     const val DEFAULT_BACKGROUND = 0xFF090C0D.toInt()
 
@@ -435,8 +461,10 @@ internal class LibghosttyTerminalBackend(
     private const val HDR_CURSOR_COLOR = 28
     private const val HDR_BELL_COUNT = 29
     private const val HDR_CURSOR_PASSWORD = 30
+    private const val HDR_PROGRESS = 31
     private const val HDR_SLOTS = 32
     private const val DIRTY_FALSE = 0
+    private val NO_SEARCH_UPDATE = Any()
   }
 
   override val defaultBackground: Int get() = NativeTerminalEngine.DEFAULT_BACKGROUND
@@ -445,7 +473,8 @@ internal class LibghosttyTerminalBackend(
   private sealed interface Command {
     data class Output(val seq: Long, val bytes: ByteArray) : Command
     data class Resize(val rows: Int, val columns: Int) : Command
-    /** Publish a frame now: the viewport or the selection changed. */
+    data class SearchStep(val older: Boolean) : Command
+    /** Publish a frame now: the viewport, selection, or search query changed. */
     object Wake : Command
   }
 
@@ -462,7 +491,15 @@ internal class LibghosttyTerminalBackend(
   private val highestQueuedSeq = AtomicLong(0)
   private var lastAppliedSeq = 0L
   private val pendingViewport = AtomicReference<ViewportRequest?>(null)
+  private val pendingSearchQuery = AtomicReference<Any?>(NO_SEARCH_UPDATE)
   private val wakeQueued = AtomicBoolean(false)
+
+  private var searchActive = false
+  private var searchChanged = false
+  private var searchTotal = 0
+  private var searchIndex = -1
+  private var searchTargetRow = -1
+  private var searchJumpSerial = 0
 
   @Volatile override var bracketedPaste = false
     private set
@@ -552,6 +589,17 @@ internal class LibghosttyTerminalBackend(
     return result
   }
 
+  fun setSearchQuery(query: String?) {
+    if (closed.get()) return
+    pendingSearchQuery.set(query)
+    wake()
+  }
+
+  fun stepSearch(older: Boolean) {
+    if (closed.get()) return
+    commands.offer(Command.SearchStep(older))
+  }
+
   private fun wake() {
     // One queued wake is enough; a full queue means a publish is coming anyway.
     if (wakeQueued.compareAndSet(false, true) && !commands.offer(Command.Wake)) wakeQueued.set(false)
@@ -583,9 +631,9 @@ internal class LibghosttyTerminalBackend(
         val first = commands.take()
         apply(first)
 
-        // Output is batched into one frame; a wake (scrolling, selecting)
-        // publishes straight away so touch never waits for a batch.
-        if (first !is Command.Wake) {
+        // Output is batched into one frame; a wake or search step
+        // publishes straight away so touch and search never wait for a batch.
+        if (first !is Command.Wake && first !is Command.SearchStep) {
           val batchStartedAt = System.nanoTime()
           var lastAppliedAt = batchStartedAt
           while (!closed.get()) {
@@ -599,7 +647,7 @@ internal class LibghosttyTerminalBackend(
             if (remaining <= 0L) break
             val next = commands.poll(remaining, TimeUnit.NANOSECONDS) ?: break
             apply(next)
-            if (next is Command.Wake && !synchronizedOutput) break
+            if ((next is Command.Wake || next is Command.SearchStep) && !synchronizedOutput) break
             lastAppliedAt = System.nanoTime()
           }
         }
@@ -645,8 +693,40 @@ internal class LibghosttyTerminalBackend(
         lastAppliedSeq = command.seq
       }
       is Command.Resize -> resizeNow(command.rows, command.columns)
+      is Command.SearchStep -> {
+        applyPendingSearchQuery()
+        if (searchActive) {
+          val summary = withHandle { h -> TerminalPtyJni.nativeEngineSearchStep(h, command.older) }
+          if (summary != null && summary.size >= 3) {
+            searchTotal = summary[0]
+            searchIndex = summary[1]
+            searchTargetRow = summary[2]
+            searchJumpSerial += 1
+            searchChanged = true
+          }
+        }
+      }
       Command.Wake -> wakeQueued.set(false)
     }
+  }
+
+  private fun applyPendingSearchQuery() {
+    val pending = pendingSearchQuery.getAndSet(NO_SEARCH_UPDATE)
+    if (pending === NO_SEARCH_UPDATE) return
+    val query = pending as? String
+    val summary = withHandle { h -> TerminalPtyJni.nativeEngineSearchSet(h, query) }
+    searchActive = !query.isNullOrEmpty()
+    if (summary != null && summary.size >= 3) {
+      searchTotal = summary[0]
+      searchIndex = summary[1]
+      searchTargetRow = summary[2]
+    } else {
+      searchTotal = 0
+      searchIndex = -1
+      searchTargetRow = -1
+    }
+    searchJumpSerial += 1
+    searchChanged = true
   }
 
   override fun recoverFromOutputGap() {
@@ -664,6 +744,7 @@ internal class LibghosttyTerminalBackend(
   }
 
   private fun publish() {
+    applyPendingSearchQuery()
     pendingViewport.getAndSet(null)?.let { request ->
       withHandle { h ->
         TerminalPtyJni.nativeEngineSetViewport(h, request.follow, request.topRow.toLong(), request.above, request.below)
@@ -672,6 +753,7 @@ internal class LibghosttyTerminalBackend(
     // Nothing on screen changed (output scrolled past a pinned viewport, or
     // a no-op wake): keep the frame and skip the redraw.
     val frame = syncRender() ?: return
+    searchChanged = false
     publishedFrame = frame
     listeners.forEach { listener -> runCatching { listener() } }
   }
@@ -712,7 +794,7 @@ internal class LibghosttyTerminalBackend(
     val buf = renderBuffer
     for (slot in 0 until HDR_SLOTS) header[slot] = buf.getInt(slot * 4)
     val dirty = header[HDR_DIRTY]
-    if (!forceCells && dirty == DIRTY_FALSE && lastHeaderValid && header.contentEqualsIgnoringDirty(lastHeader)) {
+    if (!forceCells && !searchChanged && dirty == DIRTY_FALSE && lastHeaderValid && header.contentEqualsIgnoringDirty(lastHeader)) {
       return null
     }
     header.copyInto(lastHeader)
@@ -804,6 +886,24 @@ internal class LibghosttyTerminalBackend(
     } else {
       null
     }
+    val progressPacked = header[HDR_PROGRESS]
+    val progressState = (progressPacked ushr 8) and 0xFF
+    val progressRawPct = progressPacked and 0xFF
+    val progressPercent = if (progressRawPct == 255) -1 else progressRawPct
+    var visibleSearchMatches: IntArray? = null
+    if (searchActive) {
+      val minScreenRow = (header[HDR_SCROLL_OFFSET] - overscanAbove).coerceAtLeast(0)
+      val maxScreenRow = minScreenRow + totalRows - 1
+      val snap = withHandle { h -> TerminalPtyJni.nativeEngineSearchSnapshot(h, minScreenRow, maxScreenRow) }
+      if (snap != null && snap.size >= 3) {
+        searchTotal = snap[0]
+        searchIndex = snap[1]
+        val count = snap[2]
+        if (count > 0 && snap.size >= 3 + count * 5) {
+          visibleSearchMatches = snap.copyOfRange(3, 3 + count * 5)
+        }
+      }
+    }
     return Frame(
       rows = viewportRows,
       columns = cols,
@@ -832,6 +932,14 @@ internal class LibghosttyTerminalBackend(
       selectionBounds = selectionBounds,
       bellCount = header[HDR_BELL_COUNT],
       cursorPasswordInput = header[HDR_CURSOR_PASSWORD] != 0,
+      progressState = progressState,
+      progressPercent = progressPercent,
+      searchActive = searchActive,
+      searchTotal = if (searchActive) searchTotal else 0,
+      searchIndex = if (searchActive) searchIndex else -1,
+      searchTargetRow = if (searchActive) searchTargetRow else -1,
+      searchJumpSerial = searchJumpSerial,
+      searchMatches = visibleSearchMatches,
     )
   }
 

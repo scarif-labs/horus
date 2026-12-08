@@ -256,6 +256,67 @@ class NativeTerminalViewportTest {
     }
   }
 
+  @Test
+  fun osc94ProgressReportAndScrollbackSearchWorkNatively() {
+    val engine = NativeTerminalEngine("s-pass3", 5, 30) { _, _ -> }
+    try {
+      // OSC 9;4 progress states: SET 42%, ERROR 80%, INDETERMINATE, REMOVE.
+      assertTrue(engine.enqueue(1L, "\u001b]9;4;1;42\u0007alpha one\r\n".toByteArray(StandardCharsets.UTF_8)))
+      val setFrame = awaitFrame(engine) { it.progressState == NativeTerminalEngine.PROGRESS_SET && it.progressPercent == 42 }
+      assertEquals(NativeTerminalEngine.PROGRESS_SET, setFrame.progressState)
+      assertEquals(42, setFrame.progressPercent)
+
+      assertTrue(engine.enqueue(2L, "\u001b]9;4;2;80\u0007".toByteArray(StandardCharsets.UTF_8)))
+      val errFrame = awaitFrame(engine) { it.progressState == NativeTerminalEngine.PROGRESS_ERROR && it.progressPercent == 80 }
+      assertEquals(80, errFrame.progressPercent)
+
+      assertTrue(engine.enqueue(3L, "\u001b]9;4;3\u0007".toByteArray(StandardCharsets.UTF_8)))
+      awaitFrame(engine) { it.progressState == NativeTerminalEngine.PROGRESS_INDETERMINATE }
+
+      assertTrue(engine.enqueue(4L, "\u001b]9;4;0\u0007".toByteArray(StandardCharsets.UTF_8)))
+      awaitFrame(engine) { it.progressState == NativeTerminalEngine.PROGRESS_NONE }
+
+      // Push 20 lines with 3 case-insensitive "NEEDLE" occurrences across scrollback and active screen.
+      val sb = StringBuilder()
+      for (i in 0 until 20) {
+        if (i == 2) sb.append("top NEEDLE match\r\n")
+        else if (i == 10) sb.append("mid needle match\r\n")
+        else if (i == 18) sb.append("bot Needle match\r\n")
+        else sb.append("filler row $i\r\n")
+      }
+      assertTrue(engine.enqueue(5L, sb.toString().toByteArray(StandardCharsets.UTF_8)))
+      awaitFrame(engine) { it.totalRows >= 20 }
+
+      engine.setSearchQuery("needle")
+      val found = awaitFrame(engine) { it.searchActive && it.searchTotal == 3 && it.searchIndex == 0 }
+      assertEquals(3, found.searchTotal)
+      assertEquals(0, found.searchIndex)
+      assertTrue("expected match row in scrollback/screen", found.searchTargetRow >= 0)
+      assertNotNull("visible bottom match should be packed in searchMatches", found.searchMatches)
+
+      // Step older (index 0 -> 1 -> 2), then newer (2 -> 1).
+      engine.stepSearch(older = true)
+      val mid = awaitFrame(engine) { it.searchIndex == 1 }
+      assertTrue(mid.searchTargetRow < found.searchTargetRow)
+
+      engine.stepSearch(older = true)
+      val oldest = awaitFrame(engine) { it.searchIndex == 2 }
+      assertTrue(oldest.searchTargetRow < mid.searchTargetRow)
+
+      engine.stepSearch(older = false)
+      awaitFrame(engine) { it.searchIndex == 1 }
+
+      // Clear search cleanly.
+      engine.setSearchQuery(null)
+      val cleared = awaitFrame(engine) { !it.searchActive }
+      assertEquals(0, cleared.searchTotal)
+      assertEquals(-1, cleared.searchIndex)
+      assertNull(cleared.searchMatches)
+    } finally {
+      engine.close()
+    }
+  }
+
   private fun awaitFrame(
     engine: NativeTerminalEngine,
     predicate: (NativeTerminalEngine.Frame) -> Boolean,

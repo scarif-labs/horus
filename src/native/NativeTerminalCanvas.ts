@@ -25,6 +25,12 @@ export type NativeTerminalFontScale = Readonly<{
   cellHeight: number;
 }>;
 
+export type NativeTerminalSearchState = Readonly<{
+  active: boolean;
+  total: number;
+  index: number;
+}>;
+
 export type NativeTerminalCanvasProps = ViewProps & Readonly<{
   frame?: TerminalFrame;
   /** Native harness sessions render directly from the Android engine. */
@@ -50,6 +56,8 @@ export type NativeTerminalCanvasProps = ViewProps & Readonly<{
   onTerminalSelection?: (event: {nativeEvent: {active: boolean}}) => void;
   /** Sent when a pinch-to-zoom gesture finishes with new cell metrics. */
   onTerminalFontScale?: (event: {nativeEvent: NativeTerminalFontScale}) => void;
+  /** Sent when native scrollback search match count or selected index changes. */
+  onTerminalSearchState?: (event: {nativeEvent: NativeTerminalSearchState}) => void;
 }>;
 
 /** Android's one-view Canvas terminal surface. */

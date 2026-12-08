@@ -69,6 +69,7 @@ class TerminalInputViewManager : SimpleViewManager<TerminalInputView>() {
   override fun getExportedCustomDirectEventTypeConstants(): MutableMap<String, Any> =
     MapBuilder.builder<String, Any>()
       .put("topModifiersConsumed", MapBuilder.of("registrationName", "onModifiersConsumed"))
+      .put("topSearchRequested", MapBuilder.of("registrationName", "onSearchRequested"))
       .build()
       .toMutableMap()
 

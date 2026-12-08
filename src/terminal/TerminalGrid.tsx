@@ -1,7 +1,7 @@
 import React from 'react';
-import {BackHandler, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeTouchEvent} from 'react-native';
+import {BackHandler, findNodeHandle, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, UIManager, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeTouchEvent} from 'react-native';
 import {UI_FONT_FAMILY} from '../ui/typography';
-import {NativeTerminalCanvas, type NativeTerminalFontScale, type NativeTerminalFrameMeta, type NativeTerminalLinkRange} from '../native/NativeTerminalCanvas';
+import {NativeTerminalCanvas, type NativeTerminalFontScale, type NativeTerminalFrameMeta, type NativeTerminalLinkRange, type NativeTerminalSearchState} from '../native/NativeTerminalCanvas';
 import {
   TERMINAL_BACKGROUND, TERMINAL_FOREGROUND,
   type TerminalCell, type TerminalFrame, type TerminalRow,
@@ -47,6 +47,9 @@ type Props = Readonly<{
   /** Native sessions only: whether the screen shows text, and on which screen. */
   onNativeScreenChange?: (screen: NativeScreenState) => void;
   onFontScale?: (scale: NativeTerminalFontScale) => void;
+  searchQuery?: string;
+  searchStepRequest?: Readonly<{seq: number; older: boolean}>;
+  onSearchState?: (state: NativeTerminalSearchState) => void;
   onCellWidth: (width: number) => void;
   onLayout: (event: LayoutChangeEvent) => void;
   onLinkPress: (url: string) => void;
@@ -258,8 +261,11 @@ export function TerminalGrid(props: Props): React.JSX.Element {
  * A native session: one canvas that draws libghostty frames and handles every
  * touch itself (scroll, fling, wheel, selection, links), so nothing waits on JS.
  */
-function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 80, cellWidth, cellHeight = TERMINAL_CELL_HEIGHT, fontSize = TERMINAL_FONT_SIZE, running, onNativeScreenChange, onFontScale, onCellWidth, onLayout, onLinkPress, onTap}: Props): React.JSX.Element {
+function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 80, cellWidth, cellHeight = TERMINAL_CELL_HEIGHT, fontSize = TERMINAL_FONT_SIZE, running, onNativeScreenChange, onFontScale, searchQuery = '', searchStepRequest, onSearchState, onCellWidth, onLayout, onLinkPress, onTap}: Props): React.JSX.Element {
   const nativeScreen = React.useRef<NativeScreenState>({hasContent: false, alternate: false, mouseTracking: false});
+  const canvasRef = React.useRef<React.ElementRef<typeof NativeTerminalCanvas>>(null);
+  const lastSearchQueryRef = React.useRef('');
+  const lastSearchStepSeqRef = React.useRef(0);
   const [selectionActive, setSelectionActive] = React.useState(false);
   const [selectionClearRequest, setSelectionClearRequest] = React.useState(0);
 
@@ -269,8 +275,33 @@ function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 8
   // the PTY at full height under the keyboard, and the app's top is hidden.
   React.useEffect(() => {
     nativeScreen.current = {hasContent: false, alternate: false, mouseTracking: false};
+    lastSearchQueryRef.current = '';
     setSelectionActive(false);
   }, [nativeSessionId]);
+
+  React.useEffect(() => {
+    if (searchQuery === lastSearchQueryRef.current) return;
+    lastSearchQueryRef.current = searchQuery;
+    const node = canvasRef.current;
+    if (node === null) return;
+    const handle = findNodeHandle(node);
+    if (handle === null) return;
+    if (searchQuery.length === 0) {
+      UIManager.dispatchViewManagerCommand(handle, 'searchClear', []);
+    } else {
+      UIManager.dispatchViewManagerCommand(handle, 'searchSet', [searchQuery]);
+    }
+  }, [searchQuery]);
+
+  React.useEffect(() => {
+    if (searchStepRequest === undefined || searchStepRequest.seq === lastSearchStepSeqRef.current) return;
+    lastSearchStepSeqRef.current = searchStepRequest.seq;
+    const node = canvasRef.current;
+    if (node === null) return;
+    const handle = findNodeHandle(node);
+    if (handle === null) return;
+    UIManager.dispatchViewManagerCommand(handle, 'searchStep', [searchStepRequest.older]);
+  }, [searchStepRequest]);
 
   React.useEffect(() => {
     if (!selectionActive) return undefined;
@@ -294,6 +325,7 @@ function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 8
     <View style={styles.root} onLayout={onLayout} testID="terminal-output">
       <FontMeasure onCellWidth={onCellWidth} />
       <NativeTerminalCanvas
+        ref={canvasRef}
         accessible={false}
         sessionId={nativeSessionId}
         nativeRows={nativeRows}
@@ -309,6 +341,7 @@ function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 8
         onTerminalTap={onTap}
         onTerminalSelection={event => setSelectionActive(event.nativeEvent.active)}
         onTerminalFontScale={onFontScale === undefined ? undefined : event => onFontScale(event.nativeEvent)}
+        onTerminalSearchState={onSearchState === undefined ? undefined : event => onSearchState(event.nativeEvent)}
         style={StyleSheet.absoluteFill}
         testID="terminal-native-canvas"
       />

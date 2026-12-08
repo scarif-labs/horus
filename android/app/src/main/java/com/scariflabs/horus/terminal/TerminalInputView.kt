@@ -60,6 +60,16 @@ private class ModifiersConsumedEvent(surfaceId: Int, viewTag: Int) : Event<Modif
   }
 }
 
+private class SearchRequestedEvent(surfaceId: Int, viewTag: Int) : Event<SearchRequestedEvent>(surfaceId, viewTag) {
+  override fun getEventName(): String = EVENT_NAME
+
+  override fun getEventData(): WritableMap = Arguments.createMap()
+
+  companion object {
+    const val EVENT_NAME = "topSearchRequested"
+  }
+}
+
 private fun controlCodePoint(codePoint: Int): Int = when {
   codePoint == '?'.code -> 0x7f
   codePoint == ' '.code -> 0
@@ -309,6 +319,10 @@ class TerminalInputView(context: ThemedReactContext) : EditText(context), ReactP
       if (pressed) pasteClipboard(id)
       return true
     }
+    if (event.keyCode == KeyEvent.KEYCODE_F && event.isCtrlPressed && event.isShiftPressed) {
+      if (pressed) emitSearchRequested()
+      return true
+    }
     if (event.keyCode == KeyEvent.KEYCODE_C && event.isCtrlPressed && event.isShiftPressed) {
       val engine = NativeTerminalEngineRegistry.get(id)
       val selected = engine?.selectionText()
@@ -352,6 +366,14 @@ class TerminalInputView(context: ThemedReactContext) : EditText(context), ReactP
     event.deviceId != KeyCharacterMap.VIRTUAL_KEYBOARD &&
       event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0 &&
       event.isFromSource(InputDevice.SOURCE_KEYBOARD)
+
+  private fun emitSearchRequested() {
+    if (id == NO_ID) return
+    val reactContext = context as? ThemedReactContext ?: return
+    UIManagerHelper.getEventDispatcher(reactContext)?.dispatchEvent(
+      SearchRequestedEvent(UIManagerHelper.getSurfaceId(this), id),
+    )
+  }
 
   private fun copyClipboard(text: String) {
     runCatching {

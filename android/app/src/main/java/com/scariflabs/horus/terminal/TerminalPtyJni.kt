@@ -122,6 +122,15 @@ object TerminalPtyJni {
   /** Encodes focus gained/lost (CSI I / CSI O) when mode 1004 is enabled, else null. */
   external fun nativeEngineEncodeFocus(handle: Long, focused: Boolean): ByteArray?
 
+  /** Sets or clears the scrollback search query; returns {totalMatches, selectedIndex, selectedStartRow}. */
+  external fun nativeEngineSearchSet(handle: Long, query: String?): IntArray?
+
+  /** Steps to the next (older) or previous (newer) match; returns {totalMatches, selectedIndex, selectedStartRow}. */
+  external fun nativeEngineSearchStep(handle: Long, older: Boolean): IntArray?
+
+  /** Returns {total, selectedIndex, count, [startX, startY, endX, endY, isSelected]...} for [minRow..maxRow], or null. */
+  external fun nativeEngineSearchSnapshot(handle: Long, minRow: Int, maxRow: Int): IntArray?
+
   /** Formats terminal contents as plain text (unwrap, trim). */
   external fun nativeEngineGetFormattedText(handle: Long, unwrap: Boolean, trim: Boolean): String?
 

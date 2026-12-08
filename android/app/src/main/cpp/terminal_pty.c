@@ -517,6 +517,8 @@ typedef struct {
   GhosttyRenderStateRowIterator row_it;
   GhosttyKeyEncoder key_encoder;
   GhosttyMouseEncoder mouse_encoder;
+  GhosttySearch search;
+  bool search_active;
   uint16_t cols;
   uint16_t rows;
   uint8_t reply_buf[16384];
@@ -525,6 +527,7 @@ typedef struct {
   size_t clipboard_len;
   atomic_bool render_hold;
   atomic_uint_fast32_t bell_count;
+  atomic_int progress_packed;
 } SessionEngine;
 
 /* Longest grapheme text stored for one cell; the frame keeps the length in a byte. */
@@ -690,6 +693,15 @@ static void on_bell(GhosttyTerminal term, void *userdata) {
   }
 }
 
+static void on_progress_report(GhosttyTerminal term, void *userdata, const GhosttyTerminalProgressReport *report) {
+  (void)term;
+  SessionEngine *engine = (SessionEngine *)userdata;
+  if (!engine || !report) return;
+  int state = (int)report->state;
+  int pct = report->progress < 0 ? 255 : (report->progress > 100 ? 100 : (int)report->progress);
+  atomic_store_explicit(&engine->progress_packed, (state << 8) | (pct & 0xFF), memory_order_release);
+}
+
 static void on_clipboard_read(GhosttyTerminal term, void *userdata, const GhosttyClipboardRead *read) {
   (void)term;
   (void)userdata;
@@ -833,6 +845,7 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineCreate(
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_USERDATA, engine);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void *)on_write_pty);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_BELL, (const void *)on_bell);
+  ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT, (const void *)on_progress_report);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, (const void *)on_color_scheme);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_XTVERSION, (const void *)on_xtversion);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_RENDER_HOLD, (const void *)on_render_hold);
@@ -883,6 +896,7 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineDestroy(
   if (!engine) return;
 
   pthread_mutex_lock(&engine->lock);
+  if (engine->search) ghostty_search_free(engine->search);
   if (engine->key_encoder) ghostty_key_encoder_free(engine->key_encoder);
   if (engine->mouse_encoder) ghostty_mouse_encoder_free(engine->mouse_encoder);
   if (engine->row_cells) ghostty_render_state_row_cells_free(engine->row_cells);
@@ -944,6 +958,7 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineReset(
   pthread_mutex_lock(&engine->lock);
   ghostty_terminal_reset(engine->terminal);
   atomic_store_explicit(&engine->render_hold, false, memory_order_release);
+  atomic_store_explicit(&engine->progress_packed, 0, memory_order_release);
   pthread_mutex_unlock(&engine->lock);
   return 0;
 }
@@ -1040,6 +1055,7 @@ enum {
   FRAME_HDR_CURSOR_COLOR = 28,
   FRAME_HDR_BELL_COUNT = 29,
   FRAME_HDR_CURSOR_PASSWORD = 30,
+  FRAME_HDR_PROGRESS = 31,
   FRAME_HDR_SLOTS = 32,
 };
 
@@ -1419,6 +1435,7 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSyncRender(
   hdr[FRAME_HDR_CURSOR_COLOR] = (int32_t)cursor_color;
   hdr[FRAME_HDR_BELL_COUNT] = (int32_t)atomic_load_explicit(&engine->bell_count, memory_order_relaxed);
   hdr[FRAME_HDR_CURSOR_PASSWORD] = cursor.password_input ? 1 : 0;
+  hdr[FRAME_HDR_PROGRESS] = (int32_t)atomic_load_explicit(&engine->progress_packed, memory_order_acquire);
   memcpy(buf, hdr, sizeof(hdr));
 
   ghostty_render_state_clean(engine->render_state);
@@ -1903,6 +1920,197 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSelectionText(
     }
     ghostty_formatter_free(formatter);
   }
+  pthread_mutex_unlock(&engine->lock);
+  return result;
+}
+
+/* ========================================================================= */
+/* In-Terminal Scrollback Search (ghostty_search)                            */
+/* ========================================================================= */
+
+static bool search_selection_coords(
+    SessionEngine *engine,
+    const GhosttySelection *sel,
+    int32_t *out_sx,
+    int32_t *out_sy,
+    int32_t *out_ex,
+    int32_t *out_ey) {
+  GhosttySelection ordered;
+  memset(&ordered, 0, sizeof(ordered));
+  if (ghostty_terminal_selection_ordered(engine->terminal, sel, GHOSTTY_SELECTION_ORDER_FORWARD, &ordered) != GHOSTTY_SUCCESS) {
+    return false;
+  }
+  GhosttyPointCoordinate start = {0, 0}, end = {0, 0};
+  if (ghostty_terminal_point_from_grid_ref(engine->terminal, &ordered.start, GHOSTTY_POINT_TAG_SCREEN, &start) != GHOSTTY_SUCCESS ||
+      ghostty_terminal_point_from_grid_ref(engine->terminal, &ordered.end, GHOSTTY_POINT_TAG_SCREEN, &end) != GHOSTTY_SUCCESS) {
+    return false;
+  }
+  *out_sx = (int32_t)start.x;
+  *out_sy = clamp_rows(start.y);
+  *out_ex = (int32_t)end.x;
+  *out_ey = clamp_rows(end.y);
+  return true;
+}
+
+static jintArray search_summary_array(JNIEnv *env, SessionEngine *engine) {
+  jint vals[3] = {0, -1, -1};
+  if (engine->search && engine->search_active) {
+    size_t total = 0;
+    if (ghostty_search_get(engine->search, GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &total) == GHOSTTY_SUCCESS) {
+      vals[0] = total > (size_t)INT32_MAX ? INT32_MAX : (jint)total;
+    }
+    size_t sel_idx = 0;
+    if (ghostty_search_get(engine->search, GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &sel_idx) == GHOSTTY_SUCCESS) {
+      vals[1] = sel_idx > (size_t)INT32_MAX ? INT32_MAX : (jint)sel_idx;
+    }
+    GhosttySelection sel_match;
+    memset(&sel_match, 0, sizeof(sel_match));
+    if (ghostty_search_get(engine->search, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &sel_match) == GHOSTTY_SUCCESS) {
+      int32_t sx = 0, sy = -1, ex = 0, ey = -1;
+      if (search_selection_coords(engine, &sel_match, &sx, &sy, &ex, &ey)) {
+        vals[2] = (jint)sy;
+      }
+    }
+  }
+  jintArray out = (*env)->NewIntArray(env, 3);
+  if (out) (*env)->SetIntArrayRegion(env, out, 0, 3, vals);
+  return out;
+}
+
+/* Sets or clears the search query; returns {totalMatches, selectedIndex, selectedStartRow}. */
+JNIEXPORT jintArray JNICALL
+Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSearchSet(
+    JNIEnv *env, jclass clazz, jlong handle, jstring query) {
+  (void)clazz;
+  SessionEngine *engine = (SessionEngine *)(uintptr_t)handle;
+  if (!engine) return NULL;
+
+  uint8_t *utf = NULL;
+  size_t utf_len = 0;
+  if (query) utf = jstring_to_utf8(env, query, &utf_len);
+
+  pthread_mutex_lock(&engine->lock);
+  if (!utf || utf_len == 0) {
+    if (engine->search) {
+      ghostty_search_set(engine->search, GHOSTTY_SEARCH_OPT_NEEDLE, NULL);
+    }
+    engine->search_active = false;
+  } else {
+    if (!engine->search) {
+      if (ghostty_search_new(&g_tracking_allocator, &engine->search, engine->terminal) == GHOSTTY_SUCCESS) {
+        GhosttySearchScroll scroll_policy = GHOSTTY_SEARCH_SCROLL_NONE;
+        ghostty_search_set(engine->search, GHOSTTY_SEARCH_OPT_SELECT_SCROLL, &scroll_policy);
+      }
+    }
+    if (engine->search) {
+      GhosttyString needle = { .ptr = utf, .len = utf_len };
+      if (ghostty_search_set(engine->search, GHOSTTY_SEARCH_OPT_NEEDLE, &needle) == GHOSTTY_SUCCESS) {
+        engine->search_active = true;
+        ghostty_search_run(engine->search);
+        /* Select the newest match automatically so the find bar starts at 1 / N. */
+        size_t sel_idx = 0;
+        if (ghostty_search_get(engine->search, GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &sel_idx) == GHOSTTY_NO_VALUE) {
+          ghostty_search_select_next(engine->search);
+        }
+      }
+    }
+  }
+  jintArray out = search_summary_array(env, engine);
+  pthread_mutex_unlock(&engine->lock);
+  free(utf);
+  return out;
+}
+
+/* Steps to the next (older, [older]=true) or previous (newer) match; returns {total, index, startRow}. */
+JNIEXPORT jintArray JNICALL
+Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSearchStep(
+    JNIEnv *env, jclass clazz, jlong handle, jboolean older) {
+  (void)clazz;
+  SessionEngine *engine = (SessionEngine *)(uintptr_t)handle;
+  if (!engine) return NULL;
+
+  pthread_mutex_lock(&engine->lock);
+  if (engine->search && engine->search_active) {
+    if (older) {
+      ghostty_search_select_next(engine->search);
+    } else {
+      ghostty_search_select_prev(engine->search);
+    }
+  }
+  jintArray out = search_summary_array(env, engine);
+  pthread_mutex_unlock(&engine->lock);
+  return out;
+}
+
+/*
+ * Returns {totalMatches, selectedIndex, matchCount, [startX, startY, endX, endY, isSelected]...}
+ * for matches overlapping screen rows [minRow..maxRow], or NULL when search is inactive.
+ */
+JNIEXPORT jintArray JNICALL
+Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSearchSnapshot(
+    JNIEnv *env, jclass clazz, jlong handle, jint minRow, jint maxRow) {
+  (void)clazz;
+  SessionEngine *engine = (SessionEngine *)(uintptr_t)handle;
+  if (!engine) return NULL;
+
+  pthread_mutex_lock(&engine->lock);
+  if (!engine->search || !engine->search_active) {
+    pthread_mutex_unlock(&engine->lock);
+    return NULL;
+  }
+
+  ghostty_search_run(engine->search);
+
+  size_t total = 0;
+  ghostty_search_get(engine->search, GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &total);
+  size_t sel_idx = 0;
+  bool has_sel = ghostty_search_get(engine->search, GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &sel_idx) == GHOSTTY_SUCCESS;
+
+  GhosttySelectionBuffer sbuf = { .ptr = NULL, .cap = 0, .len = 0 };
+  GhosttySelection *all_matches = NULL;
+  size_t all_len = 0;
+  if (total > 0) {
+    GhosttyResult q = ghostty_search_get(engine->search, GHOSTTY_SEARCH_DATA_MATCHES, &sbuf);
+    if ((q == GHOSTTY_OUT_OF_SPACE || q == GHOSTTY_SUCCESS) && sbuf.len > 0) {
+      all_matches = (GhosttySelection *)malloc(sbuf.len * sizeof(GhosttySelection));
+      if (all_matches) {
+        sbuf.ptr = all_matches;
+        sbuf.cap = sbuf.len;
+        sbuf.len = 0;
+        if (ghostty_search_get(engine->search, GHOSTTY_SEARCH_DATA_MATCHES, &sbuf) == GHOSTTY_SUCCESS) {
+          all_len = sbuf.len;
+        }
+      }
+    }
+  }
+
+  /* Cap per-frame highlight count to keep JNI/Canvas bounded on pathological queries (e.g. " "). */
+  const size_t max_emit = 512;
+  jint *packed = (jint *)malloc((3 + max_emit * 5) * sizeof(jint));
+  jintArray result = NULL;
+  if (packed) {
+    packed[0] = total > (size_t)INT32_MAX ? INT32_MAX : (jint)total;
+    packed[1] = has_sel ? (sel_idx > (size_t)INT32_MAX ? INT32_MAX : (jint)sel_idx) : -1;
+    size_t count = 0;
+    for (size_t i = 0; i < all_len && count < max_emit; i++) {
+      int32_t sx = 0, sy = 0, ex = 0, ey = 0;
+      if (!search_selection_coords(engine, &all_matches[i], &sx, &sy, &ex, &ey)) continue;
+      if (ey < minRow || sy > maxRow) continue;
+      size_t off = 3 + count * 5;
+      packed[off] = (jint)sx;
+      packed[off + 1] = (jint)sy;
+      packed[off + 2] = (jint)ex;
+      packed[off + 3] = (jint)ey;
+      packed[off + 4] = (has_sel && i == sel_idx) ? 1 : 0;
+      count++;
+    }
+    packed[2] = (jint)count;
+    jsize out_len = (jsize)(3 + count * 5);
+    result = (*env)->NewIntArray(env, out_len);
+    if (result) (*env)->SetIntArrayRegion(env, result, 0, out_len, packed);
+    free(packed);
+  }
+  free(all_matches);
   pthread_mutex_unlock(&engine->lock);
   return result;
 }
