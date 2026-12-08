@@ -895,8 +895,11 @@ class TerminalRuntimeModule(
         promise.resolve(sessionError(requestId, "invalid_request"))
         return
       }
+      // Resize the local libghostty-vt grid BEFORE sending TIOCSWINSZ / SIGWINCH
+      // to the guest PTY so immediate new-width redraw bytes are parsed against
+      // the new grid geometry instead of reflowing twice.
+      NativeTerminalEngineRegistry.get(sessionId)?.resizeAndWait(rows, columns)
       sessionServiceClient.resizeSession(requestId, sessionId, rows, columns) { response ->
-        if (isSessionSuccess(response)) NativeTerminalEngineRegistry.get(sessionId)?.resize(rows, columns)
         deliver(promise, sessionResizeResponse(response, requestId, rows, columns))
       }
     }

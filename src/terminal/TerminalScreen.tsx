@@ -1078,8 +1078,8 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     const node = nativeTerminalInputRef.current;
     if (node === null) return false;
     const handle = findNodeHandle(node);
-    if (handle === null) return false;
-    UIManager.dispatchViewManagerCommand(handle, 'sendEncodedKey', [keyName, ctrl, alt]);
+    if (handle == null) return false;
+    UIManager.dispatchViewManagerCommand(handle, 'sendEncodedKey' as unknown as number, [keyName, ctrl, alt]);
     return true;
   }, [nativeSessionId, nativeTerminalInput]);
 
@@ -1249,14 +1249,14 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
       ? undefined
       : terminalSize(expandedViewport.height / cellHeight, size.columns).rows;
     // The Android IME changes the React viewport height, but it should not
-    // resize the PTY/native parser. A SIGWINCH here makes Codex/Claude redraw
-    // their whole screen and causes the visible prompt to jump to the top.
-    // A shell has no full-screen redraw to protect: resize it like a desktop
-    // terminal so the prompt stays above the keyboard. Neither does a
-    // full-screen (alternate-screen) app like Codex: it redraws cleanly and
-    // fits its header and composer into the space above the keyboard.
-    if (nativeHarness && toolchain !== 'shell' && !nativeScreen.alternate && expandedRows !== undefined && size.columns === requested?.columns && size.rows < expandedRows) return;
-    const nextSize = {rows: size.rows, columns: size.columns};
+    // shrink a normal-screen harness (Claude Code) to keyboard-squished height.
+    // Even when pinch-zoom changes columns while the keyboard is open, keep the
+    // expanded full-screen row count so Ink redraws against full height once.
+    const targetRows = nativeHarness && toolchain !== 'shell' && !nativeScreen.alternate && expandedRows !== undefined && size.rows < expandedRows
+      ? expandedRows
+      : size.rows;
+    if (requested?.rows === targetRows && requested.columns === size.columns) return;
+    const nextSize = {rows: targetRows, columns: size.columns};
     requestedSizeRef.current = nextSize;
     if (nativeHarness) {
       const failResize = (errorCode: string) => {

@@ -285,11 +285,11 @@ function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 8
     const node = canvasRef.current;
     if (node === null) return;
     const handle = findNodeHandle(node);
-    if (handle === null) return;
+    if (handle == null) return;
     if (searchQuery.length === 0) {
-      UIManager.dispatchViewManagerCommand(handle, 'searchClear', []);
+      UIManager.dispatchViewManagerCommand(handle, 'searchClear' as unknown as number, []);
     } else {
-      UIManager.dispatchViewManagerCommand(handle, 'searchSet', [searchQuery]);
+      UIManager.dispatchViewManagerCommand(handle, 'searchSet' as unknown as number, [searchQuery]);
     }
   }, [searchQuery]);
 
@@ -299,8 +299,8 @@ function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 8
     const node = canvasRef.current;
     if (node === null) return;
     const handle = findNodeHandle(node);
-    if (handle === null) return;
-    UIManager.dispatchViewManagerCommand(handle, 'searchStep', [searchStepRequest.older]);
+    if (handle == null) return;
+    UIManager.dispatchViewManagerCommand(handle, 'searchStep' as unknown as number, [searchStepRequest.older]);
   }, [searchStepRequest]);
 
   React.useEffect(() => {

@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -258,6 +259,11 @@ internal class NativeTerminalEngine(
   override fun addListener(listener: () -> Unit): AutoCloseable = delegate.addListener(listener)
   override fun enqueue(seq: Long, bytes: ByteArray): Boolean = delegate.enqueue(seq, bytes)
   override fun resize(newRows: Int, newColumns: Int) = delegate.resize(newRows, newColumns)
+  /** Resizes the native engine and waits briefly for the parser thread to apply it before SIGWINCH. */
+  fun resizeAndWait(newRows: Int, newColumns: Int, timeoutMs: Long = 150L) {
+    val impl = native
+    if (impl != null) impl.resizeAndWait(newRows, newColumns, timeoutMs) else delegate.resize(newRows, newColumns)
+  }
   override fun close() = delegate.close()
   override fun recoverFromOutputGap() = delegate.recoverFromOutputGap()
   override fun wakeListeners() = delegate.wakeListeners()
@@ -472,7 +478,7 @@ internal class LibghosttyTerminalBackend(
 
   private sealed interface Command {
     data class Output(val seq: Long, val bytes: ByteArray) : Command
-    data class Resize(val rows: Int, val columns: Int) : Command
+    data class Resize(val rows: Int, val columns: Int, val applied: CountDownLatch? = null) : Command
     data class SearchStep(val older: Boolean) : Command
     /** Publish a frame now: the viewport, selection, or search query changed. */
     object Wake : Command
@@ -566,13 +572,23 @@ internal class LibghosttyTerminalBackend(
   }
 
   override fun resize(newRows: Int, newColumns: Int) {
-    if (closed.get()) return
+    resizeInternal(newRows, newColumns, null)
+  }
+
+  fun resizeAndWait(newRows: Int, newColumns: Int, timeoutMs: Long = 150L) {
+    val latch = CountDownLatch(1)
+    if (!resizeInternal(newRows, newColumns, latch)) return
+    runCatching { latch.await(timeoutMs, TimeUnit.MILLISECONDS) }
+  }
+
+  private fun resizeInternal(newRows: Int, newColumns: Int, applied: CountDownLatch?): Boolean {
+    if (closed.get()) return false
     val boundedRows = newRows.coerceIn(2, 250)
     val boundedColumns = newColumns.coerceIn(2, 500)
-    if (requestedRows == boundedRows && requestedColumns == boundedColumns) return
+    if (requestedRows == boundedRows && requestedColumns == boundedColumns) return false
     requestedRows = boundedRows
     requestedColumns = boundedColumns
-    commands.offer(Command.Resize(boundedRows, boundedColumns))
+    return commands.offer(Command.Resize(boundedRows, boundedColumns, applied))
   }
 
   /** Applied on the parser thread before the next frame, which is published at once. */
@@ -607,7 +623,9 @@ internal class LibghosttyTerminalBackend(
 
   override fun close() {
     if (!closed.compareAndSet(false, true)) return
-    commands.clear()
+    val drained = ArrayList<Command>()
+    commands.drainTo(drained)
+    drained.forEach { cmd -> if (cmd is Command.Resize) cmd.applied?.countDown() }
     parserThread.interrupt()
     listeners.clear()
     // The parser thread may be inside a native call; wait for it before freeing.
@@ -631,9 +649,9 @@ internal class LibghosttyTerminalBackend(
         val first = commands.take()
         apply(first)
 
-        // Output is batched into one frame; a wake or search step
-        // publishes straight away so touch and search never wait for a batch.
-        if (first !is Command.Wake && first !is Command.SearchStep) {
+        // Output is batched into one frame; a wake, resize, or search step
+        // publishes straight away so touch, zoom, and search never wait for a batch.
+        if (first !is Command.Wake && first !is Command.SearchStep && first !is Command.Resize) {
           val batchStartedAt = System.nanoTime()
           var lastAppliedAt = batchStartedAt
           while (!closed.get()) {
@@ -647,7 +665,7 @@ internal class LibghosttyTerminalBackend(
             if (remaining <= 0L) break
             val next = commands.poll(remaining, TimeUnit.NANOSECONDS) ?: break
             apply(next)
-            if ((next is Command.Wake || next is Command.SearchStep) && !synchronizedOutput) break
+            if ((next is Command.Wake || next is Command.SearchStep || next is Command.Resize) && !synchronizedOutput) break
             lastAppliedAt = System.nanoTime()
           }
         }
@@ -692,7 +710,13 @@ internal class LibghosttyTerminalBackend(
         }
         lastAppliedSeq = command.seq
       }
-      is Command.Resize -> resizeNow(command.rows, command.columns)
+      is Command.Resize -> {
+        try {
+          resizeNow(command.rows, command.columns)
+        } finally {
+          command.applied?.countDown()
+        }
+      }
       is Command.SearchStep -> {
         applyPendingSearchQuery()
         if (searchActive) {
@@ -741,6 +765,9 @@ internal class LibghosttyTerminalBackend(
 
   private fun resizeNow(newRows: Int, newColumns: Int) {
     withHandle { h -> TerminalPtyJni.nativeEngineResize(h, newColumns, newRows, 0, 0) }
+    normalRowCache.clear()
+    alternateRowCache.clear()
+    lastHeaderValid = false
   }
 
   private fun publish() {

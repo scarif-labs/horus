@@ -159,11 +159,14 @@ class TerminalCanvasView(context: Context) : View(context) {
 
   // Pinch-to-zoom state.
   private var zoomActive = false
+  private var followingAtTouchDown = true
+  private var wasFollowingBeforeZoom = true
   private var zoomPillHiddenAt = 0L
   private val zoomPillFade = Runnable { invalidate() }
   private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
     override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
       if (nativeEngine == null || selectionActive) return false
+      wasFollowingBeforeZoom = following || followingAtTouchDown
       zoomActive = true
       touchMode = TouchMode.ZOOM
       removeCallbacks(longPress)
@@ -191,6 +194,10 @@ class TerminalCanvasView(context: Context) : View(context) {
       // Snap to clean 0.5dp increments on release so column math stays crisp.
       val snapped = ((fontSizeDp * 2f).roundToInt() / 2f).coerceIn(MIN_FONT_SIZE_DP, MAX_FONT_SIZE_DP)
       applyScaledFontMetrics(snapped)
+      if (wasFollowingBeforeZoom) {
+        following = true
+        lastTailAnchor = 0
+      }
       zoomPillHiddenAt = SystemClock.uptimeMillis() + ZOOM_PILL_HOLD_MS
       removeCallbacks(zoomPillFade)
       postDelayed(zoomPillFade, ZOOM_PILL_HOLD_MS)
@@ -368,21 +375,21 @@ class TerminalCanvasView(context: Context) : View(context) {
   }
 
   fun setCellWidth(value: Float) {
-    if (value.isFinite() && value > 0f) {
+    if (!zoomActive && value.isFinite() && value > 0f) {
       cellWidthDp = value
       invalidate()
     }
   }
 
   fun setCellHeight(value: Float) {
-    if (value.isFinite() && value > 0f) {
+    if (!zoomActive && value.isFinite() && value > 0f) {
       cellHeightDp = value
       invalidate()
     }
   }
 
   fun setFontSize(value: Float) {
-    if (value.isFinite() && value > 0f) {
+    if (!zoomActive && value.isFinite() && value > 0f) {
       fontSizeDp = value
       invalidate()
     }
@@ -1078,7 +1085,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     velocityTracker?.addMovement(event)
     lastEvent?.recycle()
     lastEvent = MotionEvent.obtain(event)
-    if (event.pointerCount > 1 || zoomActive) {
+    if (event.pointerCount > 1 || zoomActive || touchMode == TouchMode.ZOOM) {
       scaleDetector.onTouchEvent(event)
       if (zoomActive || touchMode == TouchMode.ZOOM) {
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -1101,6 +1108,7 @@ class TerminalCanvasView(context: Context) : View(context) {
         velocityTracker?.recycle()
         velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
         touchActive = true
+        followingAtTouchDown = following
         downX = event.x
         downY = event.y
         lastTouchX = event.x
