@@ -130,5 +130,45 @@
   {
     "raw": "(12/40) Installing zsh (5.9-r6)\nERROR: zsh-5.9-r6: failed to extract usr/bin/zsh-5.9: Too many links\nERROR: git-2.51.0-r0: Network unreachable\nERROR: unrecognized SYNTHETIC_SECRET",
     "safe": "Writing package files to the phone's storage failed.\nNetwork is unreachable while downloading packages.\nThe package manager reported an installation error."
+  },
+  {
+    "raw": "Err:1 http://deb.debian.org/debian trixie InRelease\n  Temporary failure resolving 'private.invalid'",
+    "safe": "Could not resolve a download host."
+  },
+  {
+    "raw": "npm download failed its checksum --token SYNTHETIC_SECRET",
+    "safe": "A downloaded package was damaged or failed its signature check."
+  },
+  {
+    "raw": "E: Failed to fetch https://private.invalid/pkg.deb  Hash Sum mismatch",
+    "safe": "Network is unreachable while downloading packages."
+  },
+  {
+    "raw": "Hash Sum mismatch for /private/var/cache/pkg.deb",
+    "safe": "A downloaded package was damaged or failed its signature check."
+  },
+  {
+    "raw": "E: Unable to locate package private-pkg",
+    "safe": "A required package is missing from the package list."
+  },
+  {
+    "raw": "E: Unable to correct problems, you have held broken packages.",
+    "safe": "Package dependencies could not be resolved."
+  },
+  {
+    "raw": "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
+    "safe": "The installer ran out of memory."
+  },
+  {
+    "raw": "curl: (23) Failure writing output to destination /private/file",
+    "safe": "Writing package files to the phone's storage failed."
+  },
+  {
+    "raw": "curl: (35) OpenSSL SSL_connect: error for https://private.invalid",
+    "safe": "The secure download connection failed (TLS)."
+  },
+  {
+    "raw": "Android blocked starting the installer in the background.",
+    "safe": "Android blocked starting the installer in the background."
   }
 ]

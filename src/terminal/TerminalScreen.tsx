@@ -51,7 +51,7 @@ import {terminalTextFromRows, type TerminalTextSnapshot} from './terminalText';
 import {TerminalControls, type TerminalArrow} from './TerminalControls';
 import {AppExitedOverlay, appExitIssueUrl, type AppExit} from './AppExitedOverlay';
 import {InstallFailedOverlay, installFailureIssueUrl} from './InstallFailedOverlay';
-import {sanitizeProvisionLog, safeExitCode, safeProvisionStage} from './provisioningDiagnostics';
+import {sanitizeProvisionLog, safeExitCode, safeExitSignal, safeProvisionStage} from './provisioningDiagnostics';
 import {classifyInstallFailure, cleanInstallLog, killedBySystem, INSTALL_LOG_TAIL_CHARS, type InstallFailure, type InstallFailureKind} from './installFailure';
 import {readDeviceSnapshot} from '../device/deviceSnapshot';
 
@@ -393,14 +393,16 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     const commandExit = Array.from(rawLog.matchAll(/^HORUS_INSTALL_COMMAND_EXIT=(\d{1,3})\r?$/gm)).pop()?.[1];
     const commandExitCode = safeExitCode(Number(commandExit));
     const exitCode = safeExitCode(exit?.exitCode);
+    const exitSignal = safeExitSignal(exit?.signal);
     setInstallFailure({
-      kind: kind ?? classifyInstallFailure(rawLog, stage, undefined, errorCode === undefined && exit?.reason !== 'user_stop' && killedBySystem({exitCode, commandExitCode, signal: exit?.signal})),
+      kind: kind ?? classifyInstallFailure(rawLog, stage, undefined, errorCode === undefined && exit?.reason !== 'user_stop' && killedBySystem({exitCode, commandExitCode, signal: exitSignal})),
       ...(stage === undefined ? {} : {stage}), ...(log === undefined ? {} : {log}),
       ...(errorCode === undefined ? {} : {errorCode}),
       diagnostics: {
         outcome: errorCode !== undefined ? 'not_started' : exit?.reason === 'user_stop' ? 'cancelled' : exitCode === 0 ? 'incomplete' : 'failed',
         ...(safeProvisionStage(stage) === undefined ? {} : {stage: safeProvisionStage(stage)}),
         ...(safeExitCode(exitCode) === undefined ? {} : {exitCode: safeExitCode(exitCode)}),
+        ...(exitSignal === undefined ? {} : {signal: exitSignal}),
         ...(commandExitCode === undefined ? {} : {commandExitCode}),
         log: sanitizeProvisionLog(rawLog),
       },

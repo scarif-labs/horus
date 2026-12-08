@@ -8,27 +8,30 @@ internal object ProvisioningText {
   const val MAX_LINE_CHARS = 2048
   const val EMPTY = "No diagnostic output was captured."
   const val OMITTED = "Installer output was omitted because it contained no recognized safe diagnostic message."
+  const val BACKGROUND_START_BLOCKED = "Android blocked starting the installer in the background."
   val stages = setOf("start", "apk", "apk_failed", "base_ready", "github", "github_failed", "claude", "claude_failed", "codex", "codex_failed", "opencode", "opencode_failed", "normalize", "normalize_failed", "verify", "verify_failed", "ready")
   private val rules = listOf(
     "no space left on device|ENOSPC" to "No space left on device.",
+    "out of memory|cannot allocate memory|ENOMEM|JavaScript heap out of memory" to "The installer ran out of memory.",
     "could not get lock|unable to (acquire.*lock|lock database)|failed to open apk database" to "Another package installation holds the package database lock.",
     "dpkg was interrupted" to "Debian package configuration was interrupted.",
     "permission denied|EACCES" to "Permission denied while installing packages.",
-    "failed to (extract|commit)|operation not permitted|too many links|function not implemented|read-only file system|cross-device link|I/O error|EPERM|EMLINK|EXDEV|EROFS" to "Writing package files to the phone's storage failed.",
-    "could not resolve|ENOTFOUND|EAI_AGAIN|DNS:" to "Could not resolve a download host.",
-    "TLS:|SSL certificate|certificate verify failed|certificate not trusted" to "The secure download connection failed (TLS).",
-    "timed out|ETIMEDOUT" to "A download connection timed out.",
-    "ENETUNREACH|ECONN|EHOSTUNREACH|failed to fetch|unable to fetch|fetch failed|network is unreachable|network unreachable|host is unreachable|connection refused|connection reset" to "Network is unreachable while downloading packages.",
+    "failed to (extract|commit)|operation not permitted|too many links|function not implemented|read-only file system|cross-device link|I/O error|failure writing output|curl: \\(23\\)|EPERM|EMLINK|EXDEV|EROFS" to "Writing package files to the phone's storage failed.",
+    "could not resolve|temporary failure resolving|temporary failure (in name )?resolution|ENOTFOUND|EAI_AGAIN|EAI_NONAME|DNS:" to "Could not resolve a download host.",
+    "TLS:|SSL certificate|certificate verify failed|certificate not trusted|certificate has expired|not yet valid|UNABLE_TO_VERIFY_LEAF_SIGNATURE|SELF_SIGNED_CERT|ERR_TLS_|curl: \\(35\\)" to "The secure download connection failed (TLS).",
+    "timed out|ETIMEDOUT|curl: \\(28\\)" to "A download connection timed out.",
+    "ENETUNREACH|ECONN|EHOSTUNREACH|failed to fetch|unable to fetch|fetch failed|network is unreachable|network unreachable|host is unreachable|connection refused|connection reset|socket hang up|network socket disconnected|curl: \\((7|52|56)\\)" to "Network is unreachable while downloading packages.",
     "EBADENGINE|unsupported engine" to "EBADENGINE: incompatible Node.js version.",
     "EBADPLATFORM|unsupported platform|missing optional dependency" to "A required platform package is unavailable.",
     "web page instead of.*installer" to "The download returned a web page instead of an installer.",
     "curl: \\(22\\)|HTTP[^\\n]*(401|403|404|407|429|500|502|503|504)" to "The download server returned an HTTP error.",
-    "BAD signature|UNTRUSTED signature|integrity error|BAD archive|BAD checksum|format is invalid|unexpected end of file" to "A downloaded package was damaged or failed its signature check.",
-    "unable to select packages|could not find a repo|no such package|index not found" to "A required package is missing from the package list.",
+    "BAD signature|UNTRUSTED signature|integrity error|integrity check failed|EINTEGRITY|BAD archive|BAD checksum|failed its checksum|hash sum mismatch|checksum mismatch|format is invalid|unexpected end of file" to "A downloaded package was damaged or failed its signature check.",
+    "unable to select packages|unable to locate package|has no installation candidate|could not find a repo|no such package|index not found|E404" to "A required package is missing from the package list.",
+    "unmet dependencies|broken packages|unsatisfiable constraints|conflicts with" to "Package dependencies could not be resolved.",
     "command not found|no such file or directory" to "A required installation command or file was not found.",
     "^(E:|ERROR:|npm (error|ERR!)|dpkg: error|apk: error)" to "The package manager reported an installation error.",
   ).map { (pattern, summary) -> Regex(pattern, RegexOption.IGNORE_CASE) to summary }
-  private val safe = rules.map { it.second }.toSet() + setOf(EMPTY, OMITTED)
+  private val safe = rules.map { it.second }.toSet() + setOf(EMPTY, OMITTED, BACKGROUND_START_BLOCKED)
   fun summary(line: String): String? = if (line in safe) line else rules.firstOrNull { it.first.containsMatchIn(line) }?.second
 }
 
