@@ -205,7 +205,7 @@ export function MetroHomeScreen({githubAccount, user, onOpenUser, accountIntro, 
                 onPress={onOpenUser}
                 style={[styles.githubTile, styles.halfTile]}
                 testID="metro-user">
-                <ProfileAvatar avatar={user.avatar} selected size={48} />
+                <ProfileAvatar avatar={user.avatar} size={48} />
                 <View style={[styles.githubCopy, styles.userCopy]}>
                   <Text adjustsFontSizeToFit minimumFontScale={0.65} numberOfLines={1} style={styles.halfTitle} testID="metro-user-name">{user.username}</Text>
                   <Text numberOfLines={1} style={[styles.tileLabel, styles.userDistro]} testID="metro-user-distro">{DISTRO_NAMES[user.distro].toUpperCase()}</Text>
@@ -276,7 +276,7 @@ export function MetroHomeScreen({githubAccount, user, onOpenUser, accountIntro, 
           <Pressable accessibilityRole="button" onPress={() => onOpen({title: 'Files', eyebrow: 'WORKSPACE', kind: 'files'})} style={styles.filesTile} testID="metro-files">
             <View style={styles.filesCopy}>
               <Text numberOfLines={1} style={styles.filesTitle}>Browse your files</Text>
-              <Text numberOfLines={1} style={styles.filesDetail}>Read only</Text>
+              <Text numberOfLines={1} style={styles.filesDetail}>View, edit &amp; share</Text>
             </View>
             <Text style={styles.filesArrow}>→</Text>
           </Pressable>

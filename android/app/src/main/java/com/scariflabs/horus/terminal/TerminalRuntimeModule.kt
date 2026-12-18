@@ -2,11 +2,16 @@ package com.scariflabs.horus.terminal
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.util.Base64
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.BaseActivityEventListener
@@ -148,6 +153,9 @@ class TerminalRuntimeModule(
     appContext.addLifecycleEventListener(visibilityListener)
     if (appContext.lifecycleState == LifecycleState.RESUMED) sessionServiceClient.reportUiVisibility(true)
     NativeTerminalEngineRegistry.setDefaultBackend(sessionSettings.readEngineBackend())
+    NativeTerminalEngineRegistry.configureScrollbackMaxBytes(
+      AdaptiveMemoryProfile.fromContext(appContext, sessionSettings.readLowMemoryMode()).scrollbackMaxBytes(),
+    )
     NativeTerminalEngineRegistry.configureClipboardWriter(::writeTerminalClipboard)
     NativeTerminalEngineRegistry.configureOutputGapListener(::requestRedrawAfterOutputGap)
     NativeTerminalEngineRegistry.configureInputWriter { sessionId, bytes ->
@@ -558,6 +566,7 @@ class TerminalRuntimeModule(
         val response = try {
           val switched = store.readActiveRecord()?.rootfsId != entry.rootfsId
           if (store.activate(entry.rootfsId)) {
+            cachedActiveDistro = entry.distro
             TerminalDebugLog.record(appContext, "module_rootfs_activated request=$requestId distro=${entry.distro}")
             if (switched) RemoteAccessController(appContext).restartIfEnabled()
             Arguments.createMap().apply {
@@ -648,6 +657,7 @@ class TerminalRuntimeModule(
         }
         when (outcome) {
           is DistroStoreCore.InstallOutcome.Success -> {
+            if (makeActive) cachedActiveDistro = entry.distro
             TerminalDebugLog.record(appContext, "module_rootfs_install_success request=$responseRequestId")
             Arguments.createMap().apply {
               putString("requestId", responseRequestId)
@@ -761,6 +771,7 @@ class TerminalRuntimeModule(
         return
       }
       val result = try {
+        cachedActiveDistro = null
         store.reset(
           deleteHome = scope == TerminalRuntimeContract.RESET_SCOPE_HOME ||
             scope == TerminalRuntimeContract.RESET_SCOPE_ALL_USER_DATA,
@@ -945,6 +956,9 @@ class TerminalRuntimeModule(
         return
       }
       sessionServiceClient.stopAll(requestId, reason) { response ->
+        if (isSessionSuccess(response)) {
+          NativeTerminalEngineRegistry.closeAll()
+        }
         deliver(promise, sessionResponseBase(response, requestId))
       }
     }
@@ -971,6 +985,7 @@ class TerminalRuntimeModule(
         promise.resolve(sessionError(requestId, "invalid_request"))
         return
       }
+      NativeTerminalEngineRegistry.trimSession(sessionId, aggressive = true)
       sessionServiceClient.detachSession(requestId, sessionId) { response ->
         deliver(promise, sessionResponseBase(response, requestId))
       }
@@ -1149,6 +1164,7 @@ class TerminalRuntimeModule(
             val target = item.getString(TerminalSessionServiceProtocol.KEY_TARGET)
             val startedAtMs = item.getLong(TerminalSessionServiceProtocol.KEY_STARTED_AT_MS, -1L)
             val command = item.getString(TerminalSessionServiceProtocol.KEY_COMMAND)
+            val turnState = item.getString(TerminalSessionServiceProtocol.KEY_TURN_STATE)
             if (TerminalSessionContract.isValidSessionId(sessionId) &&
               TerminalRuntimeContract.isValidToolchainTarget(target) &&
               startedAtMs >= 0L
@@ -1160,6 +1176,9 @@ class TerminalRuntimeModule(
                   putDouble("startedAtMs", startedAtMs.toDouble())
                   if (command != null && command.isNotEmpty() && command.length <= TerminalSessionContract.MAX_COMMAND_LENGTH) {
                     putString("command", command)
+                  }
+                  if (turnState == "working" || turnState == "idle") {
+                    putString("turnState", turnState)
                   }
                 },
               )
@@ -1276,8 +1295,10 @@ class TerminalRuntimeModule(
   }
 
   private fun sessionSettingsSuccess(): WritableMap = Arguments.createMap().apply {
+    val defaultLimit = AdaptiveMemoryProfile.fromContext(appContext, sessionSettings.readLowMemoryMode())
+      .defaultMaxConcurrentSessions()
     putString("status", "success")
-    putInt("maxConcurrentSessions", sessionSettings.readLimit())
+    putInt("maxConcurrentSessions", sessionSettings.readLimit(defaultLimit))
     putInt("minConcurrentSessions", TerminalSessionContract.MIN_ACTIVE_SESSIONS)
     putInt("maxSupportedConcurrentSessions", TerminalSessionContract.MAX_ACTIVE_SESSIONS)
     putString("zshTheme", sessionSettings.readZshTheme().id)
@@ -1349,6 +1370,8 @@ class TerminalRuntimeModule(
       sessionEventExecutor.awaitTermination(2, TimeUnit.SECONDS)
     }
     installExecutor.shutdownNow()
+    if (guestFileExecutorStarted.get()) guestFileExecutor.shutdownNow()
+    if (guestExportExecutorStarted.get()) guestExportExecutor.shutdownNow()
     super.invalidate()
   }
 
@@ -1436,6 +1459,22 @@ class TerminalRuntimeModule(
     }
   }
 
+  /** Places plain text on the system clipboard. */
+  override fun writeClipboardText(text: String, promise: Promise) {
+    if (isInvalidated() || text.length > MAX_PASTE_CHARS) {
+      promise.resolve(false)
+      return
+    }
+    android.os.Handler(android.os.Looper.getMainLooper()).post {
+      val ok = runCatching {
+        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Horus", text))
+        true
+      }.getOrDefault(false)
+      deliver(promise, ok)
+    }
+  }
+
   /** Whether the app in a native session asked for bracketed paste. */
   override fun isBracketedPaste(sessionId: String, promise: Promise) {
     promise.resolve(
@@ -1446,7 +1485,9 @@ class TerminalRuntimeModule(
 
   // File-explorer reads run on one short-lived worker: the thread exits when
   // idle, and a small queue bounds work a burst of taps can enqueue.
+  private val guestFileExecutorStarted = AtomicBoolean(false)
   private val guestFileExecutor: ThreadPoolExecutor by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    guestFileExecutorStarted.set(true)
     ThreadPoolExecutor(
       1,
       1,
@@ -1457,12 +1498,14 @@ class TerminalRuntimeModule(
       Thread(runnable, "guest-file-browser").apply { isDaemon = true }
     }.apply { allowCoreThreadTimeOut(true) }
   }
+  private val guestListGeneration = AtomicLong(0)
+  @Volatile private var cachedActiveDistro: String? = null
 
   /** Browses the active distribution's user home, which is the home its sessions see. */
   private fun guestFileBrowser(): GuestFileBrowser {
     val storePaths = paths
-    val distro = try {
-      store.readActiveRecord()?.distro
+    val distro = cachedActiveDistro ?: try {
+      store.readActiveRecord()?.distro?.also { cachedActiveDistro = it }
     } catch (_: Exception) {
       null
     } ?: RootfsCatalog.DISTRO_ALPINE
@@ -1506,7 +1549,7 @@ class TerminalRuntimeModule(
 
   /**
    * Lists one directory of the guest home or workspace straight from
-   * app-private storage. GuestFileBrowser re-validates the path natively.
+   * app-private storage. Superseded listings short-circuit before hitting disk.
    */
   override fun listGuestDirectory(request: ReadableMap, promise: Promise) {
     withRequestId(request, promise, ::guestFileError, echoRequestIdWhenInvalidated = true) { requestId ->
@@ -1516,28 +1559,36 @@ class TerminalRuntimeModule(
         return
       }
       val (root, path) = parsed
+      val generation = guestListGeneration.incrementAndGet()
       runGuestFileQuery(requestId, promise) {
-        when (val outcome = guestFileBrowser().list(root, path)) {
-          is GuestFileBrowser.ListOutcome.Failure -> guestFileError(requestId, outcome.errorCode)
-          is GuestFileBrowser.ListOutcome.Success -> Arguments.createMap().apply {
-            putString("requestId", requestId)
-            putString("status", "success")
-            putArray(
-              "entries",
-              Arguments.createArray().apply {
-                outcome.entries.forEach { entry ->
-                  pushMap(
-                    Arguments.createMap().apply {
-                      putString("name", entry.name)
-                      putString("kind", entry.kind.wireName)
-                      putDouble("sizeBytes", entry.sizeBytes.toDouble())
-                    },
-                  )
-                }
-              },
-            )
-            putBoolean("truncated", outcome.truncated)
-            putInt("hiddenInvalidNameCount", outcome.hiddenInvalidNameCount)
+        if (guestListGeneration.get() != generation) {
+          guestFileError(requestId, "cancelled")
+        } else {
+          when (val outcome = guestFileBrowser().list(root, path)) {
+            is GuestFileBrowser.ListOutcome.Failure -> guestFileError(requestId, outcome.errorCode)
+            is GuestFileBrowser.ListOutcome.Success -> Arguments.createMap().apply {
+              putString("requestId", requestId)
+              putString("status", "success")
+              putArray(
+                "entries",
+                Arguments.createArray().apply {
+                  outcome.entries.forEach { entry ->
+                    pushMap(
+                      Arguments.createMap().apply {
+                        putString("name", entry.name)
+                        putString("kind", entry.kind.wireName)
+                        putDouble("sizeBytes", entry.sizeBytes.toDouble())
+                        putDouble("lastModifiedMs", entry.lastModifiedMs.toDouble())
+                        entry.symlinkTarget?.let { putString("symlinkTarget", it) }
+                      },
+                    )
+                  }
+                },
+              )
+              putBoolean("truncated", outcome.truncated)
+              putInt("hiddenInvalidNameCount", outcome.hiddenInvalidNameCount)
+              putInt("totalCount", outcome.totalCount)
+            }
           }
         }
       }
@@ -1545,8 +1596,9 @@ class TerminalRuntimeModule(
   }
 
   /**
-   * Reads at most a 64 KiB preview of a regular guest file as base64. UTF-8
-   * and binary checks stay in JS so they match the PTY query exactly.
+   * Reads a paginated UTF-8 text chunk directly in Kotlin (skipping Base64
+   * encoding/decoding), or validates an image file and returns its local
+   * `file://` URI for zero-copy native rendering.
    */
   override fun readGuestFile(request: ReadableMap, promise: Promise) {
     withRequestId(request, promise, ::guestFileError, echoRequestIdWhenInvalidated = true) { requestId ->
@@ -1556,14 +1608,36 @@ class TerminalRuntimeModule(
         return
       }
       val (root, path) = parsed
+      val mode = stringField(request, "mode") ?: "text"
+      val offset = if (request.hasKey("offset")) longField(request, "offset") else 0L
+      val maxBytes = if (request.hasKey("maxBytes")) intField(request, "maxBytes") else GuestFileBrowser.PREVIEW_LIMIT_BYTES
+      if (offset == null || maxBytes == null || maxBytes <= 0) {
+        promise.resolve(guestFileError(requestId, "invalid_request"))
+        return
+      }
       runGuestFileQuery(requestId, promise) {
-        when (val outcome = guestFileBrowser().read(root, path)) {
-          is GuestFileBrowser.ReadOutcome.Failure -> guestFileError(requestId, outcome.errorCode)
-          is GuestFileBrowser.ReadOutcome.Success -> Arguments.createMap().apply {
-            putString("requestId", requestId)
-            putString("status", "success")
-            putString("base64", Base64.encodeToString(outcome.bytes, Base64.NO_WRAP))
-            putDouble("sizeBytes", outcome.sizeBytes.toDouble())
+        if (mode == "image") {
+          when (val outcome = guestFileBrowser().resolveRegularFile(root, path, GuestFileBrowser.IMAGE_MAX_BYTES)) {
+            is GuestFileBrowser.ResolvedFileOutcome.Failure -> guestFileError(requestId, outcome.errorCode)
+            is GuestFileBrowser.ResolvedFileOutcome.Success -> Arguments.createMap().apply {
+              putString("requestId", requestId)
+              putString("status", "success")
+              putString("fileUri", Uri.fromFile(outcome.file).toString())
+              putDouble("sizeBytes", outcome.sizeBytes.toDouble())
+            }
+          }
+        } else {
+          when (val outcome = guestFileBrowser().readTextChunk(root, path, offset = offset, maxBytes = maxBytes)) {
+            is GuestFileBrowser.ReadTextOutcome.Failure -> guestFileError(requestId, outcome.errorCode)
+            is GuestFileBrowser.ReadTextOutcome.Success -> Arguments.createMap().apply {
+              putString("requestId", requestId)
+              putString("status", "success")
+              putString("text", outcome.text)
+              putDouble("sizeBytes", outcome.sizeBytes.toDouble())
+              putDouble("offset", outcome.offset.toDouble())
+              putDouble("nextOffset", outcome.nextOffset.toDouble())
+              putBoolean("hasMore", outcome.hasMore)
+            }
           }
         }
       }
@@ -1572,16 +1646,46 @@ class TerminalRuntimeModule(
 
   // Exports can take minutes, so they get their own worker and never block
   // folder browsing. Only one export runs at a time.
+  private val guestExportExecutorStarted = AtomicBoolean(false)
   private val guestExportExecutor: ExecutorService by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    guestExportExecutorStarted.set(true)
     Executors.newSingleThreadExecutor { runnable ->
       Thread(runnable, "guest-file-export").apply { isDaemon = true }
     }
   }
   private val guestExportInProgress = AtomicBoolean(false)
+  private val guestExportCancelled = AtomicBoolean(false)
+  @Volatile private var guestExportProgress: GuestFileBrowser.ExportProgress? = null
+
+  override fun readGuestExportProgress(promise: Promise) {
+    val progress = guestExportProgress
+    promise.resolve(
+      Arguments.createMap().apply {
+        if (progress == null || !guestExportInProgress.get() || isInvalidated()) {
+          putString("status", "idle")
+        } else {
+          putString("status", "working")
+          putString("phase", progress.phase)
+          putInt("scannedFiles", progress.scannedFiles)
+          putInt("copiedFiles", progress.copiedFiles)
+          putInt("totalFiles", progress.totalFiles)
+          putDouble("copiedBytes", progress.copiedBytes.toDouble())
+          putDouble("totalBytes", progress.totalBytes.toDouble())
+        }
+      },
+    )
+  }
+
+  override fun cancelGuestExport(promise: Promise) {
+    val wasRunning = guestExportInProgress.get()
+    if (wasRunning) guestExportCancelled.set(true)
+    promise.resolve(wasRunning)
+  }
 
   /**
-   * Copies every regular file below a guest home/workspace directory into
-   * the shared Download/Horus folder so it can be opened by other apps.
+   * Exports a guest directory (as a `.zip` archive skipping common build/VCS
+   * folders) or a single file into the shared Download/Horus directory so
+   * other apps can open it.
    */
   override fun exportGuestDirectory(request: ReadableMap, promise: Promise) {
     withRequestId(request, promise, ::guestFileError, echoRequestIdWhenInvalidated = true) { requestId ->
@@ -1591,8 +1695,18 @@ class TerminalRuntimeModule(
         return
       }
       val (root, path) = parsed
+      val format = stringField(request, "format") ?: "zip"
+      if (format != "zip" && format != "file") {
+        promise.resolve(guestFileError(requestId, "invalid_request"))
+        return
+      }
       val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-      val sink = DownloadsExportSink(appContext, GuestFileBrowser.exportFolderName(root, path, timestamp))
+      val folderName = GuestFileBrowser.exportFolderName(root, path, timestamp)
+      val sink = if (format == "file") {
+        DownloadsExportSink.singleFile(appContext, path.lastOrNull().orEmpty())
+      } else {
+        DownloadsExportSink(appContext, folderName)
+      }
       if (!sink.hasWriteAccess()) {
         promise.resolve(guestFileError(requestId, "permission_denied"))
         return
@@ -1601,20 +1715,41 @@ class TerminalRuntimeModule(
         promise.resolve(guestFileError(requestId, "busy"))
         return
       }
+      guestExportCancelled.set(false)
+      guestExportProgress = GuestFileBrowser.ExportProgress("scanning", 0, 0, 0, 0L, 0L)
       try {
         guestExportExecutor.execute {
           val response = try {
             if (isInvalidated()) {
               guestFileError(requestId, "internal_error")
             } else {
-              when (val outcome = guestFileBrowser().export(root, path, sink)) {
+              val browser = guestFileBrowser()
+              val isCancelled = { guestExportCancelled.get() || isInvalidated() }
+              val onProgress: (GuestFileBrowser.ExportProgress) -> Unit = { guestExportProgress = it }
+              val (outcome, destination) = when (format) {
+                "file" -> {
+                  val fileName = GuestFileBrowser.exportSafeName(path.lastOrNull() ?: "file")
+                  browser.exportSingleFile(root, path, sink) to "${sink.displayPath}/$fileName"
+                }
+                else -> {
+                  val zipName = "$folderName.zip"
+                  val zipOutcome = sink.writeSingleOutput(
+                    fileName = zipName,
+                    mimeType = DownloadsExportSink.ZIP_MIME,
+                    writer = { out -> browser.exportZip(root, path, out, isCancelled, onProgress) },
+                    shouldCommit = { it is GuestFileBrowser.ExportOutcome.Success },
+                  )
+                  zipOutcome to "${Environment.DIRECTORY_DOWNLOADS}/${DownloadsExportSink.HORUS_DIRECTORY}/$zipName"
+                }
+              }
+              when (outcome) {
                 is GuestFileBrowser.ExportOutcome.Failure -> guestFileError(requestId, outcome.errorCode)
                 is GuestFileBrowser.ExportOutcome.Success -> {
                   sink.finish()
                   Arguments.createMap().apply {
                     putString("requestId", requestId)
                     putString("status", "success")
-                    putString("destination", sink.displayPath)
+                    putString("destination", destination)
                     putInt("fileCount", outcome.fileCount)
                     putDouble("byteCount", outcome.byteCount.toDouble())
                     putInt("skippedCount", outcome.skippedCount)
@@ -1625,21 +1760,230 @@ class TerminalRuntimeModule(
           } catch (_: Exception) {
             guestFileError(requestId, "internal_error")
           } finally {
+            guestExportProgress = null
+            guestExportCancelled.set(false)
             guestExportInProgress.set(false)
           }
           deliver(promise, response)
         }
       } catch (_: RejectedExecutionException) {
+        guestExportProgress = null
+        guestExportCancelled.set(false)
         guestExportInProgress.set(false)
         deliver(promise, guestFileError(requestId, "internal_error"))
       }
     }
   }
 
+  /** Launches Android's share chooser for one regular guest file. */
+  override fun shareGuestFile(request: ReadableMap, promise: Promise) {
+    withRequestId(request, promise, ::guestFileError, echoRequestIdWhenInvalidated = true) { requestId ->
+      val parsed = guestFileRequest(request)
+      if (parsed == null) {
+        promise.resolve(guestFileError(requestId, "invalid_request"))
+        return
+      }
+      val (root, path) = parsed
+      runGuestFileQuery(requestId, promise) {
+        when (val outcome = guestFileBrowser().resolveRegularFile(root, path)) {
+          is GuestFileBrowser.ResolvedFileOutcome.Failure -> guestFileError(requestId, outcome.errorCode)
+          is GuestFileBrowser.ResolvedFileOutcome.Success -> {
+            val activity = appContext.currentActivity
+            if (activity == null) {
+              guestFileError(requestId, "internal_error")
+            } else {
+              val (uri, mimeType) = GuestFileShareProvider.grantUri(appContext, outcome.file, outcome.name)
+              val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TITLE, outcome.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+              }
+              val chooser = Intent.createChooser(shareIntent, outcome.name)
+              try {
+                activity.startActivity(chooser)
+                Arguments.createMap().apply {
+                  putString("requestId", requestId)
+                  putString("status", "success")
+                  putString("name", outcome.name)
+                  putDouble("byteCount", outcome.sizeBytes.toDouble())
+                }
+              } catch (_: ActivityNotFoundException) {
+                guestFileError(requestId, "command_failed")
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  override fun createGuestEntry(request: ReadableMap, promise: Promise) {
+    withRequestId(request, promise, ::guestFileError, echoRequestIdWhenInvalidated = true) { requestId ->
+      val parsed = guestFileRequest(request)
+      val name = stringField(request, "name")
+      if (parsed == null || name == null) {
+        promise.resolve(guestFileError(requestId, "invalid_request"))
+        return
+      }
+      val (root, path) = parsed
+      runGuestFileQuery(requestId, promise) {
+        mutationResponse(requestId, guestFileBrowser().createDirectory(root, path, name))
+      }
+    }
+  }
+
+  override fun renameGuestEntry(request: ReadableMap, promise: Promise) {
+    withRequestId(request, promise, ::guestFileError, echoRequestIdWhenInvalidated = true) { requestId ->
+      val parsed = guestFileRequest(request)
+      val newName = stringField(request, "newName")
+      if (parsed == null || newName == null) {
+        promise.resolve(guestFileError(requestId, "invalid_request"))
+        return
+      }
+      val (root, path) = parsed
+      runGuestFileQuery(requestId, promise) {
+        mutationResponse(requestId, guestFileBrowser().renameEntry(root, path, newName))
+      }
+    }
+  }
+
+  override fun deleteGuestEntry(request: ReadableMap, promise: Promise) {
+    withRequestId(request, promise, ::guestFileError, echoRequestIdWhenInvalidated = true) { requestId ->
+      val parsed = guestFileRequest(request)
+      if (parsed == null) {
+        promise.resolve(guestFileError(requestId, "invalid_request"))
+        return
+      }
+      val (root, path) = parsed
+      runGuestFileQuery(requestId, promise) {
+        mutationResponse(requestId, guestFileBrowser().deleteEntry(root, path))
+      }
+    }
+  }
+
+  /** Opens the system file picker and imports chosen files into [root]/[path]. */
+  override fun importGuestFiles(request: ReadableMap, promise: Promise) {
+    withRequestId(request, promise, ::guestFileError, echoRequestIdWhenInvalidated = true) { requestId ->
+      val parsed = guestFileRequest(request)
+      if (parsed == null) {
+        promise.resolve(guestFileError(requestId, "invalid_request"))
+        return
+      }
+      val (root, path) = parsed
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.resolve(guestFileError(requestId, "internal_error"))
+        return
+      }
+      val listener = object : BaseActivityEventListener() {
+        override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+          if (requestCode != IMPORT_GUEST_FILES_REQUEST_CODE) return
+          appContext.removeActivityEventListener(this)
+          if (resultCode != Activity.RESULT_OK || data == null) {
+            deliver(promise, guestFileError(requestId, "import_cancelled"))
+            return
+          }
+          val uris = ArrayList<Uri>()
+          val clip = data.clipData
+          if (clip != null) {
+            for (index in 0 until clip.itemCount) {
+              clip.getItemAt(index)?.uri?.let { uris += it }
+            }
+          } else {
+            data.data?.let { uris += it }
+          }
+          if (uris.isEmpty()) {
+            deliver(promise, guestFileError(requestId, "import_cancelled"))
+            return
+          }
+          runGuestFileQuery(requestId, promise) {
+            val browser = guestFileBrowser()
+            val importedNames = ArrayList<String>()
+            var totalBytes = 0L
+            var skipped = 0
+            for (uri in uris) {
+              val displayName = resolveDocumentDisplayName(uri)
+              val opened = try {
+                appContext.contentResolver.openInputStream(uri)
+              } catch (_: Exception) {
+                null
+              }
+              if (opened == null) {
+                skipped += 1
+                continue
+              }
+              opened.use { input ->
+                when (val outcome = browser.importStream(root, path, displayName, input)) {
+                  is GuestFileBrowser.MutationOutcome.Success -> {
+                    outcome.name?.let { importedNames += it }
+                    totalBytes += outcome.byteCount
+                  }
+                  is GuestFileBrowser.MutationOutcome.Failure -> skipped += 1
+                }
+              }
+            }
+            if (importedNames.isEmpty() && skipped > 0) {
+              guestFileError(requestId, "command_failed")
+            } else {
+              Arguments.createMap().apply {
+                putString("requestId", requestId)
+                putString("status", "success")
+                putArray("importedNames", Arguments.fromList(importedNames))
+                putDouble("byteCount", totalBytes.toDouble())
+                putInt("skippedCount", skipped)
+              }
+            }
+          }
+        }
+      }
+      appContext.addActivityEventListener(listener)
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("*/*")
+        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+      try {
+        activity.startActivityForResult(intent, IMPORT_GUEST_FILES_REQUEST_CODE)
+      } catch (_: ActivityNotFoundException) {
+        appContext.removeActivityEventListener(listener)
+        promise.resolve(guestFileError(requestId, "command_failed"))
+      }
+    }
+  }
+
+  private fun resolveDocumentDisplayName(uri: Uri): String {
+    try {
+      appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+          val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (index >= 0) {
+            val value = cursor.getString(index)
+            if (!value.isNullOrBlank()) return value
+          }
+        }
+      }
+    } catch (_: Exception) {
+      // Fall back to URI path segment.
+    }
+    return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "imported-file"
+  }
+
+  private fun mutationResponse(requestId: String, outcome: GuestFileBrowser.MutationOutcome): WritableMap =
+    when (outcome) {
+      is GuestFileBrowser.MutationOutcome.Failure -> guestFileError(requestId, outcome.errorCode)
+      is GuestFileBrowser.MutationOutcome.Success -> Arguments.createMap().apply {
+        putString("requestId", requestId)
+        putString("status", "success")
+        outcome.name?.let { putString("name", it) }
+        putDouble("byteCount", outcome.byteCount.toDouble())
+      }
+    }
+
   private companion object {
     const val NAME = TerminalRuntimeContract.MODULE_NAME
     const val INVALID_REQUEST_ID = "invalid-request"
     const val IMPORT_ROOTFS_REQUEST_CODE = 0x4852
+    const val IMPORT_GUEST_FILES_REQUEST_CODE = 0x4853
     const val SESSION_EVENT_NAME = "terminalSessionEvents"
     const val DEFAULT_SESSION_ROWS = 24
     const val REDRAW_NUDGE_MIN_INTERVAL_MS = 1_000L

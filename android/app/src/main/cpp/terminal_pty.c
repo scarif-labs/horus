@@ -864,6 +864,10 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineCreate(
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &def_fg);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &def_bg);
 
+  /* Disable Kitty graphics storage (Horus does not render Kitty images; default is 10 MB/screen). */
+  uint64_t zero_kitty = 0;
+  ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &zero_kitty);
+
   size_t max_scrollback = 10 * 1024 * 1024;
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_scrollback);
 
@@ -1724,7 +1728,23 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineGetFormattedText(
   size_t out_len = 0;
   jstring result = NULL;
   if (ghostty_formatter_format_alloc(formatter, &g_tracking_allocator, &out_buf, &out_len) == GHOSTTY_SUCCESS && out_buf) {
-    result = utf8_to_jstring(env, out_buf, out_len);
+    /*
+     * Bound UTF-8->UTF-16 conversion in C to match Kotlin's 262,144-char COPY
+     * cap (at most 4 UTF-8 bytes/char = 1 MiB) so copying from a full 10 MiB
+     * scrollback never causes a 20-30 MiB transient allocation spike.
+     */
+    const size_t max_tail_bytes = 262144u * 4u;
+    const uint8_t *slice_ptr = out_buf;
+    size_t slice_len = out_len;
+    if (out_len > max_tail_bytes) {
+      size_t offset = out_len - max_tail_bytes;
+      while (offset < out_len && (out_buf[offset] & 0xC0u) == 0x80u) {
+        offset++;
+      }
+      slice_ptr = out_buf + offset;
+      slice_len = out_len - offset;
+    }
+    result = utf8_to_jstring(env, slice_ptr, slice_len);
     ghostty_free(&g_tracking_allocator, out_buf, out_len);
   }
   ghostty_formatter_free(formatter);
@@ -1992,7 +2012,8 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSearchSet(
   pthread_mutex_lock(&engine->lock);
   if (!utf || utf_len == 0) {
     if (engine->search) {
-      ghostty_search_set(engine->search, GHOSTTY_SEARCH_OPT_NEEDLE, NULL);
+      ghostty_search_free(engine->search);
+      engine->search = NULL;
     }
     engine->search_active = false;
   } else {
@@ -2072,13 +2093,17 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSearchSnapshot(
   if (total > 0) {
     GhosttyResult q = ghostty_search_get(engine->search, GHOSTTY_SEARCH_DATA_MATCHES, &sbuf);
     if ((q == GHOSTTY_OUT_OF_SPACE || q == GHOSTTY_SUCCESS) && sbuf.len > 0) {
-      all_matches = (GhosttySelection *)malloc(sbuf.len * sizeof(GhosttySelection));
+      /* Guard against huge transient malloc on pathological queries (e.g. " " over 10 MiB). */
+      const size_t max_scan_matches = 65536u;
+      size_t alloc_count = sbuf.len > max_scan_matches ? max_scan_matches : sbuf.len;
+      all_matches = (GhosttySelection *)malloc(alloc_count * sizeof(GhosttySelection));
       if (all_matches) {
         sbuf.ptr = all_matches;
-        sbuf.cap = sbuf.len;
+        sbuf.cap = alloc_count;
         sbuf.len = 0;
-        if (ghostty_search_get(engine->search, GHOSTTY_SEARCH_DATA_MATCHES, &sbuf) == GHOSTTY_SUCCESS) {
-          all_len = sbuf.len;
+        GhosttyResult fetch = ghostty_search_get(engine->search, GHOSTTY_SEARCH_DATA_MATCHES, &sbuf);
+        if (fetch == GHOSTTY_SUCCESS || fetch == GHOSTTY_OUT_OF_SPACE) {
+          all_len = sbuf.len > alloc_count ? alloc_count : sbuf.len;
         }
       }
     }
@@ -2234,4 +2259,66 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeSetMode(
   }
   pthread_mutex_unlock(&engine->lock);
   return res == GHOSTTY_SUCCESS ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineSetScrollbackLimit(
+    JNIEnv *env, jclass clazz, jlong handle, jlong maxBytes) {
+  (void)env;
+  (void)clazz;
+  SessionEngine *engine = (SessionEngine *)(uintptr_t)handle;
+  if (!engine || !engine->terminal || maxBytes < 0) return JNI_FALSE;
+  size_t limit = (size_t)maxBytes;
+  pthread_mutex_lock(&engine->lock);
+  GhosttyResult res = ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &limit);
+  pthread_mutex_unlock(&engine->lock);
+  return res == GHOSTTY_SUCCESS ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineCompressionActivity(
+    JNIEnv *env, jclass clazz, jlong handle) {
+  (void)env;
+  (void)clazz;
+  SessionEngine *engine = (SessionEngine *)(uintptr_t)handle;
+  if (!engine || !engine->terminal) return 0;
+  uint64_t activity = 0;
+  pthread_mutex_lock(&engine->lock);
+  GhosttyResult res = ghostty_terminal_compression_activity(engine->terminal, &activity);
+  pthread_mutex_unlock(&engine->lock);
+  return res == GHOSTTY_SUCCESS ? (jlong)activity : 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineCompress(
+    JNIEnv *env, jclass clazz, jlong handle, jboolean full) {
+  (void)env;
+  (void)clazz;
+  SessionEngine *engine = (SessionEngine *)(uintptr_t)handle;
+  if (!engine || !engine->terminal) return (jint)GHOSTTY_TERMINAL_COMPRESSION_RESULT_UNSUPPORTED;
+  GhosttyTerminalCompressionMode mode =
+      full ? GHOSTTY_TERMINAL_COMPRESSION_MODE_FULL : GHOSTTY_TERMINAL_COMPRESSION_MODE_INCREMENTAL;
+  GhosttyTerminalCompressionResult out = GHOSTTY_TERMINAL_COMPRESSION_RESULT_UNSUPPORTED;
+  pthread_mutex_lock(&engine->lock);
+  ghostty_terminal_compress(engine->terminal, mode, &out);
+  pthread_mutex_unlock(&engine->lock);
+  return (jint)out;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineMemoryUsageBytes(
+    JNIEnv *env, jclass clazz, jlong handle) {
+  (void)env;
+  (void)clazz;
+  SessionEngine *engine = (SessionEngine *)(uintptr_t)handle;
+  if (!engine || !engine->terminal) return 0;
+  GhosttyTerminalMemoryUsage usage;
+  ghostty_sized_init(&usage, sizeof(usage));
+  pthread_mutex_lock(&engine->lock);
+  GhosttyResult res = ghostty_terminal_get(engine->terminal, GHOSTTY_TERMINAL_DATA_MEMORY_USAGE, &usage);
+  pthread_mutex_unlock(&engine->lock);
+  if (res != GHOSTTY_SUCCESS) return 0;
+  uint64_t total = usage.primary_resident_bytes + usage.alternate_resident_bytes +
+      usage.primary_image_bytes + usage.alternate_image_bytes;
+  return (jlong)total;
 }

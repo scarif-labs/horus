@@ -1,5 +1,6 @@
 import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
+import {useTheme} from '../desktop/ThemeContext';
 import {BrandMark} from '../terminal/BrandMark';
 import {uiColors} from '../terminal/palette';
 import {InteractivePressable as Pressable} from './InteractivePressable';
@@ -14,23 +15,24 @@ type BrandHeaderProps = Readonly<{
   action?: React.ReactNode;
 }>;
 
-export function BrandHeader({title, eyebrow = 'HORUS', meta = 'v0.1', action}: BrandHeaderProps): React.JSX.Element {
+export function BrandHeader({title, eyebrow = 'HORUS', meta = null, action}: BrandHeaderProps): React.JSX.Element {
+  const theme = useTheme();
   const hasEyebrow = eyebrow.length > 0;
   return (
     <View style={styles.header}>
       <View style={styles.headerRow} testID="brand-header-row">
         <BrandMark />
-        <View style={styles.divider} />
+        <View style={[styles.divider, {backgroundColor: theme.borderSolid}]} />
         <View style={[styles.heading, !hasEyebrow && styles.singleHeading]}>
-          {hasEyebrow ? <Text numberOfLines={1} style={styles.eyebrow}>{eyebrow}</Text> : null}
-          <Text numberOfLines={1} style={[styles.title, !hasEyebrow && styles.singleTitle, title === 'HORUS' && styles.horusWordmark]}>{title}</Text>
+          {hasEyebrow ? <Text numberOfLines={1} style={[styles.eyebrow, {color: theme.muted}]}>{eyebrow}</Text> : null}
+          <Text numberOfLines={1} style={[styles.title, {color: theme.ink}, !hasEyebrow && styles.singleTitle, title === 'HORUS' && styles.horusWordmark]}>{title}</Text>
         </View>
         <View style={styles.endActions}>
-          {meta === null ? null : <Text numberOfLines={1} style={styles.meta}>{meta}</Text>}
+          {meta === null ? null : <Text numberOfLines={1} style={[styles.meta, {color: theme.muted}]}>{meta}</Text>}
           {action}
         </View>
       </View>
-      <View style={styles.rule} testID="brand-header-rule" />
+      <View style={[styles.rule, {backgroundColor: theme.borderSolid}]} testID="brand-header-rule" />
     </View>
   );
 }
@@ -43,9 +45,15 @@ type BrandBackButtonProps = Readonly<{
 
 /** The BACK button in a screen header; every screen uses this one. */
 export function BrandBackButton({onPress, testID, accessibilityLabel = 'Back to home'}: BrandBackButtonProps): React.JSX.Element {
+  const theme = useTheme();
   return (
-    <Pressable accessibilityLabel={accessibilityLabel} accessibilityRole="button" onPress={onPress} style={styles.back} testID={testID}>
-      <Text style={styles.backText}>BACK</Text>
+    <Pressable
+      accessibilityLabel={accessibilityLabel}
+      accessibilityRole="button"
+      onPress={onPress}
+      style={[styles.back, {borderColor: theme.borderSolid}]}
+      testID={testID}>
+      <Text style={[styles.backText, {color: theme.accent}]}>BACK</Text>
     </Pressable>
   );
 }

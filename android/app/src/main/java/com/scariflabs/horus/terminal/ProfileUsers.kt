@@ -25,9 +25,9 @@ data class ProfileUser(val distro: String, val username: String, val avatar: Str
  *
  * Alpine's verifier keeps the keys Horus 1.0.x wrote, so an upgrade keeps
  * the existing password and a downgrade can still unlock. An Alpine user
- * from before usernames existed reads as [DEFAULT_USERNAME] with
- * [DEFAULT_AVATAR], which is also the Linux account those installs already
- * have.
+ * from before usernames existed reads as [DEFAULT_USERNAME] with the
+ * falcon's successor seal, and [DEFAULT_USERNAME] is also the Linux account
+ * those installs already have.
  */
 class ProfileUsersCore(
   private val store: ProfileKeyValues,
@@ -47,8 +47,21 @@ class ProfileUsersCore(
   fun user(distro: String): ProfileUser? {
     if (distro !in DISTROS || !hasVerifier(distro)) return null
     val username = store.string(usernameKey(distro))?.takeIf(::isValidUsername) ?: DEFAULT_USERNAME
-    val avatar = store.string(avatarKey(distro))?.takeIf { it in AVATARS } ?: DEFAULT_AVATAR
-    return ProfileUser(distro, username, avatar)
+    return ProfileUser(distro, username, avatarId(store.string(avatarKey(distro))))
+  }
+
+  /**
+   * Rewrites stored Egyptian seals as their successors. Reads map
+   * them anyway; this makes the change permanent so the stored value is
+   * always a current id.
+   */
+  @Synchronized
+  fun migrateLegacyAvatars() {
+    val changes = DISTROS.mapNotNull { distro ->
+      val stored = store.string(avatarKey(distro)) ?: return@mapNotNull null
+      LEGACY_AVATARS[stored]?.let { avatarKey(distro) to it }
+    }.toMap()
+    if (changes.isNotEmpty()) store.commit(changes)
   }
 
   /** Configured users, Alpine first. */
@@ -175,11 +188,37 @@ class ProfileUsersCore(
   companion object {
     val DISTROS = listOf(RootfsCatalog.DISTRO_ALPINE, RootfsCatalog.DISTRO_DEBIAN)
 
-    /** Avatar ids; each names a hieroglyph in assets/avatars. */
-    val AVATARS = listOf("falcon", "ibis", "jackal", "cat", "cobra", "scarab", "lotus", "papyrus", "sun-disk")
+    /** Avatar ids; each names a seal in assets/avatars. Mirrored by AVATAR_IDS in profileStore.ts. */
+    val AVATARS = listOf(
+      "moth", "moon", "key", "quill", "seashell", "crystal", "hourglass", "skull",
+      "candle", "potion", "lantern", "bell-jar", "book", "bird-skull", "scales",
+    )
+
+    /** The Egyptian seals Horus first shipped and the seal each became. */
+    val LEGACY_AVATARS = mapOf(
+      "falcon" to "moth",
+      "ibis" to "quill",
+      "jackal" to "skull",
+      "cat" to "moon",
+      "cobra" to "potion",
+      "scarab" to "hourglass",
+      "lotus" to "bell-jar",
+      "papyrus" to "book",
+      "sun-disk" to "candle",
+    )
 
     const val DEFAULT_USERNAME = "horus"
-    const val DEFAULT_AVATAR = "falcon"
+    const val DEFAULT_AVATAR = "moon"
+
+    /** What a user stored without an avatar used to see (the falcon), so they keep its successor. */
+    private val UNSET_AVATAR = LEGACY_AVATARS.getValue("falcon")
+
+    /** A stored avatar as a current id: legacy seals map to their successor, unknown ids to [DEFAULT_AVATAR]. */
+    fun avatarId(stored: String?): String = when {
+      stored == null -> UNSET_AVATAR
+      stored in AVATARS -> stored
+      else -> LEGACY_AVATARS[stored] ?: DEFAULT_AVATAR
+    }
 
     const val KEY_LEGACY_USERNAME = "username"
     const val KEY_LEGACY_EMOJI = "emoji"

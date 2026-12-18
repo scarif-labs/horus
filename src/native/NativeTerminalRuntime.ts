@@ -457,7 +457,11 @@ export type GuestFileErrorCode =
   | 'invalid_path'
   | 'not_found'
   | 'too_large'
-  | 'command_failed';
+  | 'command_failed'
+  | 'binary_or_invalid_text'
+  | 'already_exists'
+  | 'cancelled'
+  | 'import_cancelled';
 
 export type ListGuestDirectoryRequest = {
   requestId: string;
@@ -470,6 +474,8 @@ export type GuestDirectoryEntry = {
   name: string;
   kind: 'directory' | 'file' | 'symlink' | 'other';
   sizeBytes: number;
+  lastModifiedMs?: number;
+  symlinkTarget?: string;
 };
 
 export type ListGuestDirectoryResponse = {
@@ -478,6 +484,7 @@ export type ListGuestDirectoryResponse = {
   entries?: GuestDirectoryEntry[];
   truncated?: boolean;
   hiddenInvalidNameCount?: number;
+  totalCount?: number;
   errorCode?: GuestFileErrorCode;
 };
 
@@ -485,14 +492,25 @@ export type ReadGuestFileRequest = {
   requestId: string;
   root: GuestFileRootName;
   path: string[];
+  /** Byte offset for paginated text preview; defaults to 0. */
+  offset?: number;
+  /** Max bytes per chunk (capped natively at 64 KiB). */
+  maxBytes?: number;
+  /** 'text' (default) decodes UTF-8 natively; 'image' validates and returns fileUri. */
+  mode?: 'text' | 'image';
 };
 
 export type ReadGuestFileResponse = {
   requestId: string;
   status: 'success' | 'error';
-  /** Base64 of at most 64 KiB + 1 raw bytes; JS performs the UTF-8 checks. */
-  base64?: string;
+  /** Native UTF-8 decoded text chunk; avoids a JS Base64 round-trip. */
+  text?: string;
+  /** Validated file:// URI for zero-copy native image rendering. */
+  fileUri?: string;
   sizeBytes?: number;
+  offset?: number;
+  nextOffset?: number;
+  hasMore?: boolean;
   errorCode?: GuestFileErrorCode;
 };
 
@@ -500,6 +518,8 @@ export type ExportGuestDirectoryRequest = {
   requestId: string;
   root: GuestFileRootName;
   path: string[];
+  /** 'zip' (default) writes one archive skipping common junk; 'file' exports one file. */
+  format?: 'zip' | 'file';
 };
 
 export type ExportGuestDirectoryErrorCode =
@@ -510,18 +530,78 @@ export type ExportGuestDirectoryErrorCode =
   | 'too_large'
   | 'command_failed'
   | 'permission_denied'
-  | 'busy';
+  | 'busy'
+  | 'cancelled';
 
 export type ExportGuestDirectoryResponse = {
   requestId: string;
   status: 'success' | 'error';
-  /** Shared-storage folder the files were written to, e.g. Download/Horus/src-20260928-143205. */
+  /** Shared-storage folder or file written, e.g. Download/Horus/src-20260928-143205.zip. */
   destination?: string;
   fileCount?: number;
   byteCount?: number;
   /** Symlinks, special files, undecodable names, and files that failed to copy. */
   skippedCount?: number;
   errorCode?: ExportGuestDirectoryErrorCode;
+};
+
+export type GuestExportProgressResponse = {
+  status: 'idle' | 'working';
+  phase?: string;
+  scannedFiles?: number;
+  copiedFiles?: number;
+  totalFiles?: number;
+  copiedBytes?: number;
+  totalBytes?: number;
+};
+
+export type ShareGuestFileRequest = {
+  requestId: string;
+  root: GuestFileRootName;
+  path: string[];
+};
+
+export type CreateGuestEntryRequest = {
+  requestId: string;
+  root: GuestFileRootName;
+  path: string[];
+  name: string;
+};
+
+export type RenameGuestEntryRequest = {
+  requestId: string;
+  root: GuestFileRootName;
+  path: string[];
+  newName: string;
+};
+
+export type DeleteGuestEntryRequest = {
+  requestId: string;
+  root: GuestFileRootName;
+  path: string[];
+};
+
+export type GuestFileMutationResponse = {
+  requestId: string;
+  status: 'success' | 'error';
+  name?: string;
+  byteCount?: number;
+  errorCode?: GuestFileErrorCode;
+};
+
+export type ImportGuestFilesRequest = {
+  requestId: string;
+  root: GuestFileRootName;
+  path: string[];
+};
+
+export type ImportGuestFilesResponse = {
+  requestId: string;
+  status: 'success' | 'error';
+  importedNames?: string[];
+  byteCount?: number;
+  skippedCount?: number;
+  errorCode?: GuestFileErrorCode;
 };
 
 export type TerminalTextResponse = Readonly<{
@@ -615,14 +695,30 @@ export interface Spec extends TurboModule {
   takeExitScreen(sessionId: string): Promise<string | null>;
   /** The clipboard's text, or null when it holds none (or too much). */
   readClipboardText(): Promise<string | null>;
+  /** Places plain text on the system clipboard. */
+  writeClipboardText(text: string): Promise<boolean>;
   /** Whether the app in a native session turned on bracketed paste. */
   isBracketedPaste(sessionId: string): Promise<boolean>;
   /** Lists one guest home/workspace directory directly from app-private storage. */
   listGuestDirectory(request: ListGuestDirectoryRequest): Promise<ListGuestDirectoryResponse>;
-  /** Reads a capped regular-file preview directly from app-private storage. */
+  /** Reads a paginated UTF-8 text preview or validated image URI directly from app-private storage. */
   readGuestFile(request: ReadGuestFileRequest): Promise<ReadGuestFileResponse>;
-  /** Copies a guest directory's regular files into the shared Download/Horus folder. */
+  /** Copies a guest directory (as a zip archive) or single file into Download/Horus. */
   exportGuestDirectory(request: ExportGuestDirectoryRequest): Promise<ExportGuestDirectoryResponse>;
+  /** Progress snapshot of the running export, or idle. */
+  readGuestExportProgress(): Promise<GuestExportProgressResponse>;
+  /** Requests cancellation of the active export, if any. */
+  cancelGuestExport(): Promise<boolean>;
+  /** Launches the Android share sheet for one guest file via a temporary read-only URI grant. */
+  shareGuestFile(request: ShareGuestFileRequest): Promise<GuestFileMutationResponse>;
+  /** Creates a new directory under the selected guest root. */
+  createGuestEntry(request: CreateGuestEntryRequest): Promise<GuestFileMutationResponse>;
+  /** Renames a file, directory, or symlink within its parent folder. */
+  renameGuestEntry(request: RenameGuestEntryRequest): Promise<GuestFileMutationResponse>;
+  /** Deletes a file, symlink, or directory tree (without following symlinks). */
+  deleteGuestEntry(request: DeleteGuestEntryRequest): Promise<GuestFileMutationResponse>;
+  /** Opens the system document picker to import files into the selected guest folder. */
+  importGuestFiles(request: ImportGuestFilesRequest): Promise<ImportGuestFilesResponse>;
   /** No-op required by NativeEventEmitter; events are emitted natively. */
   addListener(eventName: string): void;
   /** No-op required by NativeEventEmitter; events are emitted natively. */

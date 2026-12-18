@@ -1,11 +1,14 @@
 import {decodeTestBase64, encodeTestBase64} from '../src/testSupport/base64';
 import type {Spec} from '../src/native/NativeTerminalRuntime';
 import {TerminalSessionClient} from '../src/terminal/session/sessionClient';
+import {TERMINAL_SESSION_MAX_COMMAND_LENGTH} from '../src/terminal/session/sessionContract';
 import {
   buildGithubRepositoryListCommand,
+  githubRepositoryFromFullName,
   GITHUB_REPO_LIST_TIMEOUT_MS,
   listGithubRepositories,
   parseGithubRepositoryListOutput,
+  parseGithubRepositoryListProgress,
 } from '../src/projects/githubRepositories';
 
 function fakeRuntime(): {spec: Spec; listeners: Array<(event: unknown) => void>; emit: (event: unknown) => void; stopCalls: string[]} {
@@ -50,6 +53,24 @@ describe('GitHub repository loading', () => {
     expect(command).toContain('.name, .full_name');
     expect(command).toContain('HORUS_GITHUB_REPOS_BEGIN');
     expect(command).toContain('HORUS_GITHUB_REPOS_END');
+    expect(command.length).toBeLessThanOrEqual(TERMINAL_SESSION_MAX_COMMAND_LENGTH);
+  });
+
+  test('pages through every repository, newest push first, while the login check runs alongside', () => {
+    const command = buildGithubRepositoryListCommand();
+    expect(command).toContain('gh api --paginate');
+    expect(command).toContain('sort=pushed&direction=desc');
+    expect(command).toContain('export GH_NO_UPDATE_NOTIFIER=1');
+    // The account query is backgrounded and awaited before rows pass through,
+    // so its block still comes first and the listing streams page by page.
+    expect(command.indexOf('gh api user')).toBeLessThan(command.indexOf('gh api --paginate'));
+    expect(command).toContain('& accountPid=$!');
+    expect(command).toContain('wait "$accountPid"');
+    expect(command).toContain('${pipestatus[1]}');
+    // gh prints a failure's JSON body without a newline; the marker must not join it.
+    expect(command).toContain("printf '\\''\\n%s|%s\\n'\\'' '\\''HORUS_GITHUB_REPOS_END'\\''");
+    // Only one REST call per 100 repositories: nothing runs per repository.
+    expect(command.match(/gh api/g)).toHaveLength(2);
   });
 
   test('parses repository rows and ignores duplicate rows', () => {
@@ -195,5 +216,155 @@ describe('GitHub repository loading', () => {
     expect(runtime.stopCalls).toEqual(['s-1-1']);
     expect(runtime.listeners).toHaveLength(0);
     expect(jest.getTimerCount()).toBe(0);
+  });
+  test('reports a failed login check from its exit code, with nothing in the account block', () => {
+    expect(parseGithubRepositoryListOutput([
+      'HORUS_GITHUB_ACCOUNT_BEGIN',
+      'HORUS_GITHUB_ACCOUNT_END|1',
+    ].join('\n'))).toEqual({kind: 'error', errorCode: 'command_failed', exitCode: 1});
+  });
+
+  test('keeps the repository end marker readable after a failing page prints its JSON body', () => {
+    expect(parseGithubRepositoryListOutput([
+      'HORUS_GITHUB_ACCOUNT_BEGIN',
+      'user\thttps://avatars.githubusercontent.com/u/1',
+      'HORUS_GITHUB_ACCOUNT_END|0',
+      'HORUS_GITHUB_REPOS_BEGIN',
+      'repo\towner/repo',
+      '{"message":"Server Error"}',
+      'HORUS_GITHUB_REPOS_END|1',
+    ].join('\n'))).toEqual({
+      kind: 'error',
+      account: {username: 'user', avatarUrl: 'https://avatars.githubusercontent.com/u/1'},
+      errorCode: 'command_failed',
+      exitCode: 1,
+    });
+  });
+
+  test('builds project entries only from safe owner/name pairs', () => {
+    expect(githubRepositoryFromFullName('octocat/hello-world')).toEqual({
+      name: 'hello-world',
+      path: 'octocat/hello-world',
+      remote: 'https://github.com/octocat/hello-world.git',
+    });
+    expect(githubRepositoryFromFullName('octocat/..')).toBeUndefined();
+    expect(githubRepositoryFromFullName('hello-world')).toBeUndefined();
+    expect(githubRepositoryFromFullName('/hello-world')).toBeUndefined();
+    expect(githubRepositoryFromFullName('-bad/hello')).toBeUndefined();
+    expect(githubRepositoryFromFullName('octo/cat/hello')).toBeUndefined();
+  });
+
+  test('reads the rows received so far while later pages are still loading', () => {
+    const account = {username: 'user', avatarUrl: 'https://avatars.githubusercontent.com/u/1'};
+    const head = 'HORUS_TOOLCHAIN_READY\r\nHORUS_GITHUB_ACCOUNT_BEGIN\r\nuser\thttps://avatars.githubusercontent.com/u/1\r\n';
+    // Nothing until the login check has passed.
+    expect(parseGithubRepositoryListProgress(head)).toBeUndefined();
+    expect(parseGithubRepositoryListProgress(`${head}HORUS_GITHUB_ACCOUNT_END|1\r\n`)).toBeUndefined();
+    const verified = `${head}HORUS_GITHUB_ACCOUNT_END|0\r\n`;
+    expect(parseGithubRepositoryListProgress(verified)).toEqual({account, repositories: []});
+    // A row still being written is left for the next read.
+    expect(parseGithubRepositoryListProgress(`${verified}HORUS_GITHUB_REPOS_BEGIN\r\none\towner/one\r\ntw`)).toEqual({
+      account,
+      repositories: [{name: 'one', path: 'owner/one', remote: 'https://github.com/owner/one.git'}],
+    });
+    expect(parseGithubRepositoryListProgress(`${verified}HORUS_GITHUB_REPOS_BEGIN\r\none\towner/one\r\none\towner/one\r\n\r\nHORUS_GITHUB_REPOS_END|0\r\n`)).toEqual({
+      account,
+      repositories: [{name: 'one', path: 'owner/one', remote: 'https://github.com/owner/one.git'}],
+    });
+    // An unreadable row stops progress; the final parse reports it.
+    expect(parseGithubRepositoryListProgress(`${verified}HORUS_GITHUB_REPOS_BEGIN\r\n..\towner/..\r\n`)).toBeUndefined();
+  });
+
+  function attachedClient(runtime: ReturnType<typeof fakeRuntime>): TerminalSessionClient {
+    return new TerminalSessionClient(runtime.spec, handler => {
+      runtime.listeners.push(handler);
+      return () => {
+        const index = runtime.listeners.indexOf(handler);
+        if (index >= 0) runtime.listeners.splice(index, 1);
+      };
+    });
+  }
+
+  // Output events carry at most 8 KB; send just over the 256 KB cap.
+  function emitFlood(runtime: ReturnType<typeof fakeRuntime>, firstSeq: number): void {
+    for (let index = 0; index < 33; index += 1) runtime.emit(outputEvent('s-1-1', firstSeq + index, 'x'.repeat(8 * 1024)));
+  }
+
+  function repositoryRows(prefix: string, count: number): string {
+    return Array.from({length: count}, (_, index) => `${prefix}-${index}\towner/${prefix}-${index}\r\n`).join('');
+  }
+
+  test('publishes each page of repositories before the listing finishes', async () => {
+    jest.useFakeTimers();
+    const runtime = fakeRuntime();
+    const onProgress = jest.fn();
+    const resultPromise = listGithubRepositories(attachedClient(runtime), undefined, onProgress);
+    for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    runtime.emit(outputEvent('s-1-1', 1, 'HORUS_GITHUB_ACCOUNT_BEGIN\r\nuser\thttps://avatars.githubusercontent.com/u/1\r\nHORUS_GITHUB_ACCOUNT_END|0\r\nHORUS_GITHUB_REPOS_BEGIN\r\n'));
+    expect(onProgress).not.toHaveBeenCalled();
+    runtime.emit(outputEvent('s-1-1', 2, repositoryRows('first', 100)));
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(onProgress.mock.calls[0][0].account).toEqual({username: 'user', avatarUrl: 'https://avatars.githubusercontent.com/u/1'});
+    expect(onProgress.mock.calls[0][0].repositories).toHaveLength(100);
+    expect(onProgress.mock.calls[0][0].repositories[0]).toEqual({name: 'first-0', path: 'owner/first-0', remote: 'https://github.com/owner/first-0.git'});
+    runtime.emit(outputEvent('s-1-1', 3, repositoryRows('second', 100)));
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    expect(onProgress.mock.calls[1][0].repositories).toHaveLength(200);
+    runtime.emit(outputEvent('s-1-1', 4, `${repositoryRows('third', 5)}\r\nHORUS_GITHUB_REPOS_END|0\r\n`));
+    runtime.emit({type: 'exit', sessionId: 's-1-1', reason: 'exited', exitCode: 0});
+    const result = await resultPromise;
+    expect(result.kind).toBe('success');
+    expect(result.kind === 'success' ? result.repositories.map(repository => repository.name).slice(-2) : []).toEqual(['third-3', 'third-4']);
+    expect(result.kind === 'success' ? result.repositories : []).toHaveLength(205);
+    expect(result.kind === 'success' ? result.truncated : undefined).toBeUndefined();
+    expect(runtime.listeners).toHaveLength(0);
+  });
+
+  test('keeps the rows that arrived when the listing times out', async () => {
+    jest.useFakeTimers();
+    const runtime = fakeRuntime();
+    const resultPromise = listGithubRepositories(attachedClient(runtime));
+    for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    runtime.emit(outputEvent('s-1-1', 1, `HORUS_GITHUB_ACCOUNT_BEGIN\nuser\thttps://avatars.githubusercontent.com/u/1\nHORUS_GITHUB_ACCOUNT_END|0\nHORUS_GITHUB_REPOS_BEGIN\n${repositoryRows('slow', 3)}slow-3\towner/sl`));
+    await jest.advanceTimersByTimeAsync(GITHUB_REPO_LIST_TIMEOUT_MS);
+    await expect(resultPromise).resolves.toEqual({
+      kind: 'success',
+      account: {username: 'user', avatarUrl: 'https://avatars.githubusercontent.com/u/1'},
+      repositories: ['slow-0', 'slow-1', 'slow-2'].map(name => ({name, path: `owner/${name}`, remote: `https://github.com/owner/${name}.git`})),
+      truncated: true,
+    });
+    expect(runtime.stopCalls).toEqual(['s-1-1']);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  test('keeps the rows that fit when the output passes its size cap', async () => {
+    jest.useFakeTimers();
+    const runtime = fakeRuntime();
+    const resultPromise = listGithubRepositories(attachedClient(runtime));
+    for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    runtime.emit(outputEvent('s-1-1', 1, `HORUS_GITHUB_ACCOUNT_BEGIN\nuser\thttps://avatars.githubusercontent.com/u/1\nHORUS_GITHUB_ACCOUNT_END|0\nHORUS_GITHUB_REPOS_BEGIN\n${repositoryRows('kept', 2)}`));
+    emitFlood(runtime, 2);
+    const result = await resultPromise;
+    expect(result).toEqual({
+      kind: 'success',
+      account: {username: 'user', avatarUrl: 'https://avatars.githubusercontent.com/u/1'},
+      repositories: ['kept-0', 'kept-1'].map(name => ({name, path: `owner/${name}`, remote: `https://github.com/owner/${name}.git`})),
+      truncated: true,
+    });
+    expect(runtime.stopCalls).toEqual(['s-1-1']);
+  });
+
+  test('reports an oversized response with no rows as an error that keeps the account', async () => {
+    jest.useFakeTimers();
+    const runtime = fakeRuntime();
+    const resultPromise = listGithubRepositories(attachedClient(runtime));
+    for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    runtime.emit(outputEvent('s-1-1', 1, 'HORUS_GITHUB_ACCOUNT_BEGIN\nuser\thttps://avatars.githubusercontent.com/u/1\nHORUS_GITHUB_ACCOUNT_END|0\n'));
+    emitFlood(runtime, 2);
+    await expect(resultPromise).resolves.toEqual({
+      kind: 'error',
+      account: {username: 'user', avatarUrl: 'https://avatars.githubusercontent.com/u/1'},
+      errorCode: 'output_too_large',
+    });
   });
 });

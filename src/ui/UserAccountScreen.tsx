@@ -4,7 +4,7 @@ import {DISTRO_NAMES, LINUX_DISTROS, usernameProblem, type AvatarId, type Profil
 import {AvatarPicker} from './AccountForm';
 import {InteractivePressable as Pressable} from './InteractivePressable';
 import {ScreenShell} from '../screen/ScreenShell';
-import {BrandBackButton, BrandHeader, uiColors} from './brand';
+import {uiColors} from './brand';
 import {ProfileAvatar} from './ProfileAvatar';
 import {SettingsAction, SettingsRow, SettingsSection} from './SettingsList';
 import {UI_FONT_FAMILY} from './typography';
@@ -59,13 +59,6 @@ export function UserAccountScreen({user, users, onBack, onAddUser, onLogout, onS
   return (
     <ScreenShell testID="user-account-screen">
       <ScrollView contentContainerStyle={styles.content}>
-        <BrandHeader
-          eyebrow="LINUX USER"
-          title="Account"
-          meta={null}
-          action={<BrandBackButton onPress={onBack} testID="user-account-back" />}
-        />
-
         {editing && onUpdateUser !== undefined ? (
           <View style={styles.editor}>
             <EditUserCard existingUsernames={others.map(other => other.username)} onCancel={() => setEditing(false)} onSave={onUpdateUser} onSaved={() => setEditing(false)} user={user} />
@@ -73,7 +66,7 @@ export function UserAccountScreen({user, users, onBack, onAddUser, onLogout, onS
         ) : (
           <View style={styles.hero} testID="user-account-card">
             <View>
-              <ProfileAvatar avatar={user.avatar} selected size={104} />
+              <ProfileAvatar avatar={user.avatar} size={104} />
               {onUpdateUser === undefined ? null : (
                 <Pressable
                   accessibilityLabel="Edit name and picture"
@@ -130,7 +123,7 @@ export function UserAccountScreen({user, users, onBack, onAddUser, onLogout, onS
           })}
           {missing === undefined || onAddUser === undefined ? null : (
             <SettingsRow
-              detail={missing === 'debian' ? 'glibc and apt, for tools Alpine can’t run. Experimental.' : 'Small and fast, with musl and apk.'}
+              detail={missing === 'debian' ? 'Runs more Linux tools than Alpine. Experimental.' : 'Small and fast, with musl and apk.'}
               label={`Add ${missing === 'alpine' ? 'an' : 'a'} ${DISTRO_NAMES[missing]} user`}
               right={<SettingsAction label="ADD" onPress={onAddUser} testID="user-account-add-user" />}
               testID={`user-account-add-${missing}`}
@@ -144,7 +137,7 @@ export function UserAccountScreen({user, users, onBack, onAddUser, onLogout, onS
   );
 }
 
-/** The signed-in user's hieroglyph and Linux username. The password stays as it is. */
+/** The signed-in user's seal and Linux username. The password stays as it is. */
 function EditUserCard({user, existingUsernames, onSave, onSaved, onCancel}: Readonly<{
   user: ProfileUser;
   existingUsernames: readonly string[];
@@ -258,7 +251,7 @@ function LogoutSection({onLogout}: Readonly<{onLogout: () => Promise<boolean>}>)
 }
 
 const styles = StyleSheet.create({
-  content: {paddingHorizontal: 18, paddingBottom: 28},
+  content: {flexGrow: 1, paddingHorizontal: 18, paddingTop: 24, paddingBottom: 28},
   card: {alignItems: 'center', backgroundColor: uiColors.panel, borderColor: uiColors.border, borderRadius: 14, borderWidth: 1, paddingHorizontal: 18, paddingVertical: 24},
   hero: {alignItems: 'center', paddingBottom: 6, paddingTop: 22},
   username: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 22, fontWeight: '800', marginTop: 16},
@@ -283,7 +276,8 @@ const styles = StyleSheet.create({
   otherWarning: {color: uiColors.warning},
   switchLabel: {color: uiColors.accent, fontFamily: UI_FONT_FAMILY, fontSize: 10, fontWeight: '800', letterSpacing: 0.6},
   switchConfirm: {color: uiColors.warning},
-  logout: {marginTop: 22},
+  // Pinned to the bottom; scrolls normally when the content is taller than the screen.
+  logout: {marginTop: 'auto', paddingTop: 22},
   logoutGroup: {backgroundColor: uiColors.panel, borderColor: uiColors.border, borderRadius: 14, borderWidth: 1, overflow: 'hidden'},
   logoutRow: {alignItems: 'center', justifyContent: 'center', minHeight: 52},
   logoutText: {color: uiColors.danger, fontFamily: UI_FONT_FAMILY, fontSize: 13, fontWeight: '800'},

@@ -116,7 +116,7 @@ class TerminalSessionServiceDeviceTest {
     if (createdProfile) {
       assertEquals(
         ProfileUsersCore.CreateResult.CREATED,
-        PasswordGate.create(context, RootfsCatalog.DISTRO_ALPINE, "horus", "falcon", "Horus-device-test-42"),
+        PasswordGate.create(context, RootfsCatalog.DISTRO_ALPINE, "horus", "moth", "Horus-device-test-42"),
       )
       assertTrue(preferences.edit().commit()) // Flush before the other process reads it.
     }

@@ -3,8 +3,8 @@ import ReactTestRenderer from 'react-test-renderer';
 import type {ProfileUser} from '../src/profile/profileStore';
 import {UserAccountScreen} from '../src/ui/UserAccountScreen';
 
-const ALPINE: ProfileUser = {distro: 'alpine', username: 'horus', avatar: 'falcon'};
-const DEBIAN: ProfileUser = {distro: 'debian', username: 'deb', avatar: 'ibis'};
+const ALPINE: ProfileUser = {distro: 'alpine', username: 'horus', avatar: 'moth'};
+const DEBIAN: ProfileUser = {distro: 'debian', username: 'deb', avatar: 'quill'};
 
 async function render(element: React.ReactElement) {
   let renderer!: ReactTestRenderer.ReactTestRenderer;
@@ -97,12 +97,12 @@ describe('UserAccountScreen', () => {
     expect(find('user-account-edit-error').length).toBeGreaterThan(0);
 
     await ReactTestRenderer.act(async () => { find('user-account-username')[0].props.onChangeText('ra'); });
-    await ReactTestRenderer.act(async () => { find('account-avatar-scarab')[0].props.onPress(); });
+    await ReactTestRenderer.act(async () => { find('account-avatar-bird-skull')[0].props.onPress(); });
     await ReactTestRenderer.act(async () => {
       find('user-account-edit-save')[0].props.onPress();
       await Promise.resolve();
     });
-    expect(onUpdateUser).toHaveBeenCalledWith({distro: 'alpine', username: 'ra', avatar: 'scarab'});
+    expect(onUpdateUser).toHaveBeenCalledWith({distro: 'alpine', username: 'ra', avatar: 'bird-skull'});
     expect(find('user-account-editor')).toHaveLength(0);
     await ReactTestRenderer.act(async () => { renderer.unmount(); });
   });

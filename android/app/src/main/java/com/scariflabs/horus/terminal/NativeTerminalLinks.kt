@@ -137,6 +137,10 @@ internal object NativeTerminalLinks {
     private class Entry(val rows: Array<NativeTerminalEngine.FrameRow>, val ranges: Array<IntArray>)
     private val entries = java.util.IdentityHashMap<NativeTerminalEngine.FrameRow, Entry>()
 
+    fun clear() {
+      entries.clear()
+    }
+
     fun rangesFor(lines: Array<NativeTerminalEngine.FrameRow>, first: Int, last: Int): Array<IntArray> {
       val cached = entries[lines[first]]
       if (cached != null && cached.rows.size == last - first + 1 &&

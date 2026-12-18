@@ -1,5 +1,6 @@
 import React from 'react';
 import {Animated, Pressable, Vibration, type PressableProps, type StyleProp, type ViewStyle} from 'react-native';
+import {useTheme} from '../desktop/ThemeContext';
 
 type InteractivePressableProps = Omit<PressableProps, 'style'> & Readonly<{
   style?: StyleProp<ViewStyle>;
@@ -9,6 +10,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const BUTTON_HAPTIC_DURATION_MS = 8;
 
 export function InteractivePressable({android_ripple, onPressIn, onPressOut, style, ...props}: InteractivePressableProps): React.JSX.Element {
+  const theme = useTheme();
   const scale = React.useRef(new Animated.Value(1)).current;
 
   const handlePressIn = React.useCallback((event: Parameters<NonNullable<PressableProps['onPressIn']>>[0]) => {
@@ -27,7 +29,7 @@ export function InteractivePressable({android_ripple, onPressIn, onPressOut, sty
   return (
     <AnimatedPressable
       {...props}
-      android_ripple={android_ripple ?? {color: 'rgba(196, 255, 112, 0.16)', borderless: false}}
+      android_ripple={android_ripple ?? {color: theme.accentDim, borderless: false}}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       style={[style, {transform: [{scale}]}]}

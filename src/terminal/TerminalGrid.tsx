@@ -1,6 +1,6 @@
 import React from 'react';
 import {BackHandler, findNodeHandle, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, UIManager, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeTouchEvent} from 'react-native';
-import {UI_FONT_FAMILY} from '../ui/typography';
+import {MONO_FONT_FAMILY} from '../ui/typography';
 import {NativeTerminalCanvas, type NativeTerminalFontScale, type NativeTerminalFrameMeta, type NativeTerminalLinkRange, type NativeTerminalSearchState} from '../native/NativeTerminalCanvas';
 import {
   TERMINAL_BACKGROUND, TERMINAL_FOREGROUND,
@@ -627,11 +627,11 @@ function SnapshotTerminalGrid({frame, nativeRows = 24, nativeColumns = 80, cellW
 
 const styles = StyleSheet.create({
   root: {flex: 1, overflow: 'hidden', backgroundColor: TERMINAL_BACKGROUND},
-  glyph: {position: 'absolute', top: 0, height: TERMINAL_CELL_HEIGHT, fontFamily: UI_FONT_FAMILY, fontSize: TERMINAL_FONT_SIZE, lineHeight: TERMINAL_CELL_HEIGHT, includeFontPadding: false, padding: 0},
+  glyph: {position: 'absolute', top: 0, height: TERMINAL_CELL_HEIGHT, fontFamily: MONO_FONT_FAMILY, fontSize: TERMINAL_FONT_SIZE, lineHeight: TERMINAL_CELL_HEIGHT, includeFontPadding: false, padding: 0},
   measure: {opacity: 0, width: 1000},
   linkTarget: {position: 'absolute', top: 0, height: TERMINAL_CELL_HEIGHT, backgroundColor: 'transparent'},
   linkText: {textDecorationLine: 'underline'},
-  connecting: {color: TERMINAL_FOREGROUND, fontFamily: UI_FONT_FAMILY, fontSize: TERMINAL_FONT_SIZE},
+  connecting: {color: TERMINAL_FOREGROUND, fontFamily: MONO_FONT_FAMILY, fontSize: TERMINAL_FONT_SIZE},
   cursor: {position: 'absolute', top: 0, height: TERMINAL_CELL_HEIGHT, backgroundColor: TERMINAL_FOREGROUND, opacity: 0.45},
   bold: {fontWeight: 'bold'},
   italic: {fontStyle: 'italic'},

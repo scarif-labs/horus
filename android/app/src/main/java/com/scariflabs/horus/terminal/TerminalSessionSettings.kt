@@ -16,9 +16,11 @@ class TerminalSessionSettings(
 ) {
 
   @Synchronized
-  fun readLimit(): Int {
+  fun readLimit(defaultLimit: Int = TerminalSessionContract.DEFAULT_ACTIVE_SESSIONS): Int {
+    val safeDefault = defaultLimit.takeIf(TerminalSessionContract::isValidActiveSessionLimit)
+      ?: TerminalSessionContract.DEFAULT_ACTIVE_SESSIONS
     if (Files.isSymbolicLink(file.toPath()) || !file.isFile || file.length() > MAX_FILE_BYTES) {
-      return TerminalSessionContract.DEFAULT_ACTIVE_SESSIONS
+      return safeDefault
     }
     val value = runCatching {
       when (val raw = JSONObject(file.readText(Charsets.UTF_8)).opt(KEY_LIMIT)) {
@@ -27,9 +29,37 @@ class TerminalSessionSettings(
         else -> null
       }
     }.getOrNull()
-    return value?.takeIf(TerminalSessionContract::isValidActiveSessionLimit)
-      ?: TerminalSessionContract.DEFAULT_ACTIVE_SESSIONS
+    return value?.takeIf(TerminalSessionContract::isValidActiveSessionLimit) ?: safeDefault
   }
+
+  @Synchronized
+  fun readLowMemoryMode(): LowMemoryMode {
+    if (Files.isSymbolicLink(file.toPath()) || !file.isFile || file.length() > MAX_FILE_BYTES) {
+      return LowMemoryMode.DEFAULT
+    }
+    val value = runCatching {
+      val json = JSONObject(file.readText(Charsets.UTF_8))
+      if (json.has(KEY_LOW_MEMORY_MODE)) json.getString(KEY_LOW_MEMORY_MODE) else null
+    }.getOrNull()
+    return LowMemoryMode.fromId(value)
+  }
+
+  @Synchronized
+  fun writeLowMemoryMode(mode: LowMemoryMode): Boolean = update { it.put(KEY_LOW_MEMORY_MODE, mode.id) }
+
+  @Synchronized
+  fun readAutoHibernateIdle(defaultValue: Boolean = true): Boolean {
+    if (Files.isSymbolicLink(file.toPath()) || !file.isFile || file.length() > MAX_FILE_BYTES) {
+      return defaultValue
+    }
+    return runCatching {
+      val json = JSONObject(file.readText(Charsets.UTF_8))
+      if (json.has(KEY_AUTO_HIBERNATE_IDLE)) json.getBoolean(KEY_AUTO_HIBERNATE_IDLE) else defaultValue
+    }.getOrDefault(defaultValue)
+  }
+
+  @Synchronized
+  fun writeAutoHibernateIdle(enabled: Boolean): Boolean = update { it.put(KEY_AUTO_HIBERNATE_IDLE, enabled) }
 
   @Synchronized
   fun readEngineBackend(): TerminalEngineBackend {
@@ -94,6 +124,8 @@ class TerminalSessionSettings(
     const val KEY_LIMIT = "maxConcurrentSessions"
     const val KEY_ENGINE_BACKEND = "vtEngineBackend"
     const val KEY_ZSH_THEME = "zshTheme"
-    const val MAX_FILE_BYTES = 1024L
+    const val KEY_LOW_MEMORY_MODE = "lowMemoryMode"
+    const val KEY_AUTO_HIBERNATE_IDLE = "autoHibernateIdle"
+    const val MAX_FILE_BYTES = 4096L
   }
 }

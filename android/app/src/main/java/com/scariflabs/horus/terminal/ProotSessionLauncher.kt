@@ -46,6 +46,8 @@ class ProotSessionLauncher(
   /** The prompt written into each guest's managed zshrc block. */
   private val zshTheme: ZshTheme = ZshTheme.DEFAULT,
   private val hardlinkDir: File = File(scratchDir.absoluteFile.parentFile, "l"),
+  /** RAM-tiered allocator, GC, and agent memory policy injected into the guest. */
+  private val memoryProfile: AdaptiveMemoryProfile = AdaptiveMemoryProfile.DEFAULT,
 ) {
 
   /** A harness's home, as the app's own sessions of that harness see it. */
@@ -435,6 +437,7 @@ class ProotSessionLauncher(
       // A detached VBCSCompiler otherwise keeps PRoot alive after shell exit.
       add("DOTNET_CLI_USE_MSBUILD_SERVER=0")
       add("UseSharedCompilation=false")
+      addAll(memoryProfile.guestEnvironment(toolchainTarget))
       add("TZ=${GuestTimeZone.forGuest(rootfsDir)}")
       addAll(downloadSources.guestEnvironment())
     }
@@ -2080,10 +2083,30 @@ EOF
             if [ ! -x "${'$'}codex_entry" ]; then chmod u+rx "${'$'}codex_entry"; fi
             test "${'$'}(head -n 1 "${'$'}codex_entry" 2>/dev/null || true)" = '#!/usr/bin/env node'
             codex_launcher=/root/.local/bin/codex
-            codex_expected="${'$'}(printf '%s\n' '#!/bin/sh' 'exec /usr/bin/node "${'$'}HOME/.local/lib/node_modules/@openai/codex/bin/codex.js" "${'$'}@"')"
+            # Exec the native arm64 musl binary directly when present so Debian's
+            # Node 20 (which lacks process.execve) does not stay resident (~40 MB).
+            codex_expected="${'$'}(cat <<'CODEX_LAUNCHER'
+#!/bin/sh
+codex_root="${'$'}HOME/.local/lib/node_modules/@openai/codex"
+for candidate in \
+  "${'$'}codex_root/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex" \
+  "${'$'}codex_root/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/codex/codex" \
+  "${'$'}HOME/.local/lib/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex" \
+  "${'$'}HOME/.local/lib/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/codex/codex" \
+  "${'$'}codex_root/vendor/aarch64-unknown-linux-musl/bin/codex" \
+  "${'$'}codex_root/vendor/aarch64-unknown-linux-musl/codex/codex"; do
+  if [ -x "${'$'}candidate" ]; then
+    export CODEX_MANAGED_BY_NPM=1
+    export CODEX_MANAGED_PACKAGE_ROOT="${'$'}codex_root"
+    exec "${'$'}candidate" "${'$'}@"
+  fi
+done
+exec /usr/bin/node "${'$'}codex_root/bin/codex.js" "${'$'}@"
+CODEX_LAUNCHER
+)"
             if [ ! -f "${'$'}codex_launcher" ] || [ -L "${'$'}codex_launcher" ] || [ ! -x "${'$'}codex_launcher" ] || [ "${'$'}(cat "${'$'}codex_launcher" 2>/dev/null || true)" != "${'$'}codex_expected" ]; then
               rm -f "${'$'}codex_launcher"
-              printf '%s\n' '#!/bin/sh' 'exec /usr/bin/node "${'$'}HOME/.local/lib/node_modules/@openai/codex/bin/codex.js" "${'$'}@"' > "${'$'}codex_launcher"
+              printf '%s\n' "${'$'}codex_expected" > "${'$'}codex_launcher"
               chmod u+rx "${'$'}codex_launcher"
             fi
           }; then

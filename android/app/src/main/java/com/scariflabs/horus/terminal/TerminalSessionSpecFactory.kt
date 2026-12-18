@@ -101,6 +101,7 @@ class TerminalSessionSpecFactory(
         dnsRedirectPort = guestDnsPort(),
         downloadSources = downloadSourceSettings.read(),
         zshTheme = sessionSettings.readZshTheme(),
+        memoryProfile = AdaptiveMemoryProfile.fromContext(context, sessionSettings.readLowMemoryMode()),
       )
       val launch = if (toolchainTarget == null) {
         launcher.interactiveShellLaunchSpec(
@@ -185,6 +186,7 @@ class TerminalSessionSpecFactory(
         dnsRedirectPort = guestDnsPort(),
         downloadSources = downloadSourceSettings.read(),
         zshTheme = sessionSettings.readZshTheme(),
+        memoryProfile = AdaptiveMemoryProfile.fromContext(context, sessionSettings.readLowMemoryMode()),
       )
       if (launcher.hasProvisionedToolchain(rootfsDir, guestHomeDir, target)) {
         ProvisionBuildOutcome.Ready(target)
@@ -233,6 +235,7 @@ class TerminalSessionSpecFactory(
         dnsRedirectPort = guestDnsPort(),
         downloadSources = downloadSourceSettings.read(),
         zshTheme = sessionSettings.readZshTheme(),
+        memoryProfile = AdaptiveMemoryProfile.fromContext(context, sessionSettings.readLowMemoryMode()),
       )
       val guestHomeDir = activeGuestHome(null)
       // The active user's home may postdate the pairing; give it the paired keys.

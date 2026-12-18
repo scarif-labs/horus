@@ -1,5 +1,7 @@
 import React from 'react';
 import {Image, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {useTheme} from '../desktop/ThemeContext';
+import {WallpaperBackdrop} from '../desktop/WallpaperBackdrop';
 import {ScreenShell} from '../screen/ScreenShell';
 import {HORUS_WORDMARK_FONT_FAMILY, UI_FONT_FAMILY} from './typography';
 import {uiColors} from './brand';
@@ -8,6 +10,8 @@ type AuthScreenLayoutProps = Readonly<{
   children: React.ReactNode;
   screenTestID: string;
   brandTestID: string;
+  /** Optional content rendered above the brand/avatar area (e.g. lock clock). */
+  header?: React.ReactNode;
   /**
    * Pins the brand to the top and this content (usually the primary button)
    * to the bottom, so a sequence of screens keeps both in the same place.
@@ -16,27 +20,59 @@ type AuthScreenLayoutProps = Readonly<{
   pinned?: boolean;
   /** False hides the logo and wordmark, e.g. once a login user is chosen. */
   showBrand?: boolean;
+  /** 'solid' keeps onboarding's flat background; 'blurred' renders over the blurred wallpaper. */
+  backdrop?: 'solid' | 'blurred';
 }>;
 
-export function AuthScreenLayout({children, screenTestID, brandTestID, footer, pinned = false, showBrand = true}: AuthScreenLayoutProps): React.JSX.Element {
+export function AuthScreenLayout({
+  children,
+  screenTestID,
+  brandTestID,
+  header,
+  footer,
+  pinned = false,
+  showBrand = true,
+  backdrop = 'solid',
+}: AuthScreenLayoutProps): React.JSX.Element {
+  const theme = useTheme();
+  const logoStyle = StyleSheet.flatten([
+    authStyles.logo,
+    pinned && pinnedStyles.logo,
+  ]);
   const brand = !showBrand ? null : (
     <View style={pinned ? [authStyles.brand, pinnedStyles.brand] : authStyles.brand} testID={`${brandTestID}-brand`}>
-      <Image accessibilityLabel="Horus eye logo" resizeMode="contain" source={require('../terminal/horus.png')} style={pinned ? [authStyles.logo, pinnedStyles.logo] : authStyles.logo} testID={`${brandTestID}-logo`} />
-      <Text style={pinned ? [authStyles.wordmark, pinnedStyles.wordmark] : authStyles.wordmark} testID={`${brandTestID}-wordmark`}>HORUS</Text>
+      <Image
+        accessibilityLabel="Horus eye logo"
+        fadeDuration={0}
+        resizeMode="contain"
+        source={require('../terminal/horus.png')}
+        style={logoStyle}
+        testID={`${brandTestID}-logo`}
+      />
+      <Text
+        style={[
+          authStyles.wordmark,
+          pinned && pinnedStyles.wordmark,
+          {color: theme.ink},
+        ]}
+        testID={`${brandTestID}-wordmark`}>
+        HORUS
+      </Text>
     </View>
   );
-  if (!pinned) {
-    return (
-      <ScreenShell keyboardAware testID={screenTestID}>
-        <ScrollView contentContainerStyle={authStyles.content} keyboardShouldPersistTaps="handled">
-          {brand}
-          {children}
-        </ScrollView>
-      </ScreenShell>
-    );
-  }
-  return (
-    <ScreenShell keyboardAware testID={screenTestID}>
+
+  const shellBackground = backdrop === 'blurred' ? 'transparent' : theme.background;
+  const screen = !pinned ? (
+    <ScreenShell backgroundColor={shellBackground} keyboardAware testID={screenTestID}>
+      <ScrollView contentContainerStyle={authStyles.content} keyboardShouldPersistTaps="handled">
+        {header}
+        {brand}
+        {children}
+      </ScrollView>
+    </ScreenShell>
+  ) : (
+    <ScreenShell backgroundColor={shellBackground} keyboardAware testID={screenTestID}>
+      {header}
       {brand}
       <ScrollView contentContainerStyle={pinnedStyles.content} keyboardShouldPersistTaps="handled" style={pinnedStyles.scroll}>
         {children}
@@ -44,6 +80,11 @@ export function AuthScreenLayout({children, screenTestID, brandTestID, footer, p
       {footer === undefined ? null : <View style={pinnedStyles.footer}>{footer}</View>}
     </ScreenShell>
   );
+
+  if (backdrop === 'blurred') {
+    return <WallpaperBackdrop blurred>{screen}</WallpaperBackdrop>;
+  }
+  return screen;
 }
 
 const pinnedStyles = StyleSheet.create({

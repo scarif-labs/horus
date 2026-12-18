@@ -1551,7 +1551,7 @@ describe('TerminalScreen', () => {
     expect(localLink.props.accessibilityLabel).toBe('http://localhost:3000');
     expect(terminalLink(renderer, 2, 0)).toBeUndefined();
     expect(StyleSheet.flatten(terminalCell(renderer, 0, 0).props.style)).toMatchObject({
-      color: '#80EB12',
+      color: '#F4F4F5',
       textDecorationLine: 'underline',
     });
     await ReactTestRenderer.act(async () => {

@@ -157,6 +157,18 @@ object TerminalPtyJni {
 
   /** Sets a terminal mode explicitly (e.g. mode 2027 grapheme clustering). */
   external fun nativeSetMode(handle: Long, modeNum: Int, ansi: Boolean, value: Boolean): Boolean
+
+  /** Sets the scrollback byte limit for this terminal instance. */
+  external fun nativeEngineSetScrollbackLimit(handle: Long, maxBytes: Long): Boolean
+
+  /** Returns the monotonic activity token used to avoid redundant compression passes. */
+  external fun nativeEngineCompressionActivity(handle: Long): Long
+
+  /** Compresses eligible scrollback pages (0=unsupported, 1=pending, 2=complete). */
+  external fun nativeEngineCompress(handle: Long, full: Boolean): Int
+
+  /** Total resident scrollback + image bytes tracked by libghostty-vt for this engine. */
+  external fun nativeEngineMemoryUsageBytes(handle: Long): Long
 }
 
 /** Raised when a PTY backend call fails; `errno` is preserved for evidence. */

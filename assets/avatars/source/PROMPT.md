@@ -1,23 +1,30 @@
-Generate a set of 9 avatar images for "Horus", an Android app whose logo is a flat Eye of Horus silhouette in lime green. Use your image generation tool once per symbol, then save each result as a PNG in this directory with the exact file name given below. Do not write any other files.
+A set of 15 dithered 1-bit "cabinet of curiosities" seals for Horus profiles. The app tints them with the active theme, so the shipped files are masks, not colour art.
 
-Shared style (identical for every image, so the 9 read as one set):
-- Flat, solid silhouette of a classic Egyptian hieroglyph, in the spirit of carved hieroglyphs: bold, simple, iconic, side profile for animals, the way hieroglyphs are drawn.
-- Every profile glyph faces right (head on the right side of the canvas).
-- Exactly two colours: the glyph is solid lime green #80EB12; the background is pure black #000000. No gradients, no texture, no outlines in another colour, no shadows, no glow, no text, no frame, no border, no cartouche.
-- Interior detail (eye, wing feathers, petals) is cut out as black negative space, like a stencil. Keep cuts few and chunky so it still reads at 48 px.
-- Square 1024x1024, glyph centred, filling about 70% of the canvas, with even padding so it fits inside a circle crop.
-- Same visual weight and stroke thickness across all 9.
+Generated with Venice AI, model `nano-banana-3`, square 1024x1024, one image per subject with this prompt:
 
-Symbols and file names:
-1. falcon.png    - Horus falcon, standing in profile (hieroglyph G5)
-2. ibis.png      - sacred ibis of Thoth, standing in profile (G26)
-3. jackal.png    - recumbent jackal of Anubis on a shrine-less plain base line (E15)
-4. cat.png       - seated cat of Bastet in profile, tall ears
-5. cobra.png     - rearing uraeus cobra of Wadjet with hood spread, in profile (I12)
-6. scarab.png    - scarab beetle Khepri seen from above, legs symmetric (L1)
-7. lotus.png     - blue lotus flower in profile, single bloom on short stem (M9)
-8. papyrus.png   - papyrus umbel on stem (M13)
-9. sun-disk.png  - sun disk of Ra: circle with a central dot, optionally small uraeus (N5)
+> Square app avatar icon, 1-bit dithered pixel art (Atkinson dithering, visible pixel grid, about 48x48 pixel resolution upscaled crisp), a single {subject} centered, rendered in warm off-white #EDE8D0 dithering on a flat near-black #15151C background, with exactly one small detail in gold #E6C384. Minimal, iconic, bold silhouette readable at small size, no text, no frame, no border, generous padding.
 
-Do not draw an Eye of Horus anywhere.
-When done, print the list of saved files.
+The moth, moon and key came from a slightly earlier wording of the same prompt.
+
+Subjects (id: subject, gold detail):
+1. moth: moth with spread wings, gold body mark
+2. moon: crescent moon, gold four-point star
+3. key: ornate skeleton key, gold bow stud
+4. quill: feather quill, gold nib
+5. seashell: spiral nautilus-style shell, gold spiral centre
+6. crystal: quartz crystal cluster, gold sparkle
+7. hourglass: hourglass, gold sand stream
+8. skull: human skull, gold tooth
+9. candle: dripping candle, gold flame
+10. potion: round potion flask with cork, gold label sparkle
+11. lantern: oil lantern, gold flame
+12. bell-jar: glass bell jar, gold rose
+13. book: closed leather book, gold cover diamond
+14. bird-skull: bird skull, gold ring on the beak
+15. scales: balance scales, gold pivot
+
+Processing (`process_seals.py <dir of generated PNGs>`):
+- Each pixel's coverage is its brightest channel ramped from just above the background (70) to the ink tone (190), so faint glows drop out. Warm hue (15-62 degrees) with saturation above ~0.24-0.34 is gold; everything else is ink. The ink mask is coverage times (1 - gold weight), the accent mask is coverage times gold weight.
+- The subject is cropped to the bounding box of solid pixels and scaled so its longer side spans 74% of the tile, centred.
+- Masks are area-resampled (the dither averages into tone at small sizes instead of aliasing) and their alpha steepened around 50% so edges stay crisp.
+- Output: `assets/avatars/<id>-ink{,@2x,@3x}.png` and `<id>-accent{,@2x,@3x}.png` at 96/192/288 px, white RGB with alpha, coloured by `tintColor` (theme ink and accent) in `src/ui/ProfileAvatar.tsx`. The 512 px RGB masters here are the same crop on the original background.

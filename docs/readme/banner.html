@@ -3,57 +3,89 @@
 <html><head><meta charset="utf-8">
 <style>
 @font-face { font-family: Michroma; src: url(../../android/app/src/main/assets/fonts/Michroma.ttf); }
-@font-face { font-family: Hiero; src: local("Noto Sans Egyptian Hieroglyphs"); }
-html, body { margin: 0; background: transparent; }
-.card {
-  width: 880px; height: 330px; box-sizing: border-box;
-  border-radius: 18px; overflow: hidden; position: relative;
-  background:
-    radial-gradient(ellipse 60% 70% at 50% 48%, rgba(128,235,18,.10), transparent 70%),
-    linear-gradient(#0e1311, #0a0d0c);
-  border: 1px solid #2a2a1c;
-  display: flex; flex-direction: column; align-items: center;
-}
-.stars { position: absolute; font-family: Hiero; color: #c9a85a; opacity: .22; font-size: 18px; }
-.mid { margin-top: 40px; display: flex; flex-direction: column; align-items: center; }
-.eye { width: 100px; height: 100px; filter: drop-shadow(0 0 18px rgba(128,235,18,.35)); }
-.name { font-family: Michroma; color: #eef3ea; font-size: 46px; letter-spacing: 22px; margin: -8px 0 0 22px; }
-.cart {
-  margin-top: 22px; display: flex; align-items: center; gap: 22px;
-  font-family: Hiero; color: #80EB12;
-}
-.ring {
-  display: flex; align-items: center; gap: 6px;
-  border: 2px solid #c9a85a; border-radius: 999px; padding: 2px 22px 2px 18px;
-  font-size: 30px; position: relative;
-}
-.ring::after { content: ""; position: absolute; right: -7px; top: 8px; bottom: 8px; width: 3px; background: #c9a85a; border-radius: 2px; }
-.gloss { width: 230px; font-family: Michroma; font-size: 11px; letter-spacing: 3px; color: #8d8a76; }
 @font-face { font-family: Fira; src: url(../../android/app/src/main/assets/fonts/FiraCode_bold.ttf); }
-.agents { margin-top: 26px; display: flex; gap: 46px; align-items: flex-start; }
-.agent { width: 96px; display: flex; flex-direction: column; align-items: center; gap: 9px; }
-.agent img, .shell { width: 30px; height: 30px; }
+@font-face { font-family: FiraReg; src: url(../../android/app/src/main/assets/fonts/FiraCode.ttf); }
+@font-face { font-family: Hiero; src: local("Noto Sans Egyptian Hieroglyphs"); }
+html, body { margin: 0; padding: 0; background: transparent; }
+* { box-sizing: border-box; }
+.card {
+  width: 880px; height: 330px; border-radius: 18px; overflow: hidden; position: relative;
+  background:
+    radial-gradient(ellipse 42% 72% at 18% 52%, rgba(44,230,138,.20), transparent 68%),
+    radial-gradient(circle at 86% 18%, rgba(242,96,110,.07), transparent 42%),
+    #030404;
+  border: 1px solid #1e2422;
+}
+.grid-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.giant-eye {
+  position: absolute; left: -56px; top: 50%; transform: translateY(-50%);
+  width: 390px; height: 390px;
+  filter: drop-shadow(0 0 32px rgba(44,230,138,.36));
+}
+.right {
+  position: absolute; top: 0; bottom: 0; right: 0; width: 515px;
+  padding: 32px 44px 28px 24px;
+  display: flex; flex-direction: column; justify-content: space-between;
+}
+.top-bar {
+  display: flex; justify-content: space-between; align-items: center;
+}
+.meta {
+  display: flex; align-items: center; gap: 10px;
+  font-family: Fira; font-size: 9.5px; letter-spacing: 2.2px; color: #8c9c94;
+}
+.dot-g { width: 6px; height: 6px; border-radius: 50%; background: #3bff9e; box-shadow: 0 0 8px #3bff9e; }
+.dot-r { width: 5px; height: 5px; border-radius: 50%; background: #f2606e; box-shadow: 0 0 8px #f2606e; }
+.hiero {
+  font-family: Hiero; font-size: 14px; letter-spacing: 7px; color: rgba(206,220,214,.32);
+}
+.name {
+  font-family: Michroma; font-size: 58px; letter-spacing: 15px; line-height: 1;
+  background: linear-gradient(180deg, #ffffff 0%, #dde6e3 54%, #7f918b 100%);
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+}
+.sub {
+  margin-top: 12px; font-family: FiraReg; font-size: 11px; color: #96a49d; letter-spacing: .3px;
+}
+.rule {
+  width: 100%; height: 1px; margin-bottom: 14px;
+  background: linear-gradient(90deg, rgba(59,255,158,.55) 0%, rgba(255,255,255,.12) 60%, transparent 100%);
+}
+.agents {
+  display: flex; gap: 24px; align-items: center;
+}
+.agent { display: flex; align-items: center; gap: 8px; }
+.agent img { width: 20px; height: 20px; }
 .agent img.mono { filter: brightness(0) invert(1); }
-.agent img.tile { border-radius: 6px; outline: 1px solid #2c2c2c; }
-.shell { font-family: Fira; color: #eef3ea; font-size: 20px; line-height: 30px; text-align: center; letter-spacing: -1px; }
-.agent span { font-family: Michroma; font-size: 9px; letter-spacing: 2px; color: #a59f84; white-space: nowrap; }
+.agent img.tile { border-radius: 4px; outline: 1px solid #262e2b; }
+.agent .shell { font-family: Fira; color: #3bff9e; font-size: 14px; line-height: 20px; }
+.agent span { font-family: Michroma; font-size: 8px; letter-spacing: 1.5px; color: #c4cfca; white-space: nowrap; }
 </style></head>
 <body>
 <div class="card">
-  <div class="stars" style="left:70px;top:46px">𓇼</div>
-  <div class="stars" style="left:150px;top:180px">𓇼</div>
-  <div class="stars" style="left:96px;top:250px;font-size:13px">𓇼</div>
-  <div class="stars" style="right:80px;top:54px;font-size:14px">𓇼</div>
-  <div class="stars" style="right:150px;top:175px">𓇼</div>
-  <div class="stars" style="right:96px;top:250px;font-size:13px">𓇼</div>
-  <div class="mid">
-    <img class="eye" src="../../assets/brand/horus.svg">
-    <div class="name">HORUS</div>
-    <div class="agents">
-      <div class="agent"><img src="../../src/terminal/harness-logos/claude-code.svg"><span>CLAUDE CODE</span></div>
-      <div class="agent"><img class="mono" src="../../src/terminal/harness-logos/openai-blossom.svg"><span>CODEX</span></div>
-      <div class="agent"><img class="tile" src="../../src/terminal/harness-logos/opencode.svg"><span>OPENCODE</span></div>
-      <div class="agent"><div class="shell">&gt;_</div><span>SHELL</span></div>
+  <svg class="grid-lines" viewBox="0 0 880 330">
+    <line x1="365" y1="0" x2="365" y2="330" stroke="#ffffff" stroke-opacity=".06" stroke-width="1"/>
+    <line x1="365" y1="74" x2="880" y2="74" stroke="#ffffff" stroke-opacity=".05" stroke-width="1"/>
+    <circle cx="139" cy="165" r="142" fill="none" stroke="#3bff9e" stroke-opacity=".10" stroke-width="1" stroke-dasharray="3 7"/>
+  </svg>
+  <img class="giant-eye" src="../../assets/brand/horus-mark.png">
+  <div class="right">
+    <div class="top-bar">
+      <div class="meta"><span class="dot-g"></span><span class="dot-r"></span>ARM64 LINUX · ANDROID · NO ROOT</div>
+      <div class="hiero">𓋹 𓊽 𓌀</div>
+    </div>
+    <div>
+      <div class="name">HORUS</div>
+      <div class="sub">Real Alpine &amp; Debian terminal on your phone. Coding agents one tap away.</div>
+    </div>
+    <div>
+      <div class="rule"></div>
+      <div class="agents">
+        <div class="agent"><img src="../../src/terminal/harness-logos/claude-code.svg"><span>CLAUDE CODE</span></div>
+        <div class="agent"><img class="mono" src="../../src/terminal/harness-logos/openai-blossom.svg"><span>CODEX</span></div>
+        <div class="agent"><img class="tile" src="../../src/terminal/harness-logos/opencode.svg"><span>OPENCODE</span></div>
+        <div class="agent"><div class="shell">&gt;_</div><span>SHELL</span></div>
+      </div>
     </div>
   </div>
 </div>

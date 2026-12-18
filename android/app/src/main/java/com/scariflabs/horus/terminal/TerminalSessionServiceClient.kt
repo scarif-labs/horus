@@ -400,7 +400,13 @@ class TerminalSessionServiceClient(
       }
       // Bind without a started lifetime. The service starts/promotes itself
       // only after a request or restored journal establishes durable work.
-      val boundResult = context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+      // BIND_ABOVE_CLIENT asks Android to reclaim the recoverable UI process
+      // before killing :terminal under memory pressure.
+      val boundResult = context.bindService(
+        intent,
+        connection,
+        Context.BIND_AUTO_CREATE or Context.BIND_ABOVE_CLIENT,
+      )
       if (!boundResult) throw IllegalStateException("terminal service bind failed")
       android.util.Log.i(LOG_TAG, "client_bind_requested bound_only=true")
       TerminalDebugLog.record(context, "client_bind_requested bound_only=true")

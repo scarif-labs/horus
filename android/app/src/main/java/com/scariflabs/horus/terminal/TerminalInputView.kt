@@ -50,6 +50,17 @@ internal fun applyOneShotTerminalModifiers(value: String, ctrlActive: Boolean, a
     applyTerminalInputModifiers(value.substring(firstEnd), ctrlLocked, altLocked)
 }
 
+/**
+ * CTRL + v from the key bar pastes, as on every other phone app, instead of
+ * sending ^V. Returns the rest of the commit to send after the paste, or null
+ * when the commit is not a paste.
+ */
+internal fun ctrlPasteRemainder(value: String, ctrlActive: Boolean, altActive: Boolean): String? {
+  if (!ctrlActive || altActive || value.isEmpty()) return null
+  if (value[0] != 'v' && value[0] != 'V') return null
+  return value.substring(1)
+}
+
 private class ModifiersConsumedEvent(surfaceId: Int, viewTag: Int) : Event<ModifiersConsumedEvent>(surfaceId, viewTag) {
   override fun getEventName(): String = EVENT_NAME
 
@@ -307,16 +318,19 @@ class TerminalInputView(context: ThemedReactContext) : EditText(context), ReactP
   /**
    * Keys from a physical keyboard skip the editor and go through the
    * terminal's key encoder, so arrows, Esc, F-keys, Ctrl/Alt combinations
-   * and Shift+Enter reach the app the way it asked for them. Ctrl+Shift+V
-   * pastes. The on-screen keyboard keeps the editor path for swipe typing
-   * and suggestions.
+   * and Shift+Enter reach the app the way it asked for them. Ctrl+V and
+   * Ctrl+Shift+V paste. The on-screen keyboard keeps the editor path for
+   * swipe typing and suggestions.
    */
   private fun sendHardwareKey(event: KeyEvent, action: Int): Boolean {
     if (!terminalEnabled || !isHardwareKey(event)) return false
     val id = sessionId ?: return false
     val pressed = action != TerminalHardwareKeys.ACTION_RELEASE
-    if (event.keyCode == KeyEvent.KEYCODE_V && event.isCtrlPressed && event.isShiftPressed) {
-      if (pressed) pasteClipboard(id)
+    if (event.keyCode == KeyEvent.KEYCODE_V && (event.isCtrlPressed || ctrlActive) && !event.isAltPressed && !altActive) {
+      if (pressed) {
+        pasteClipboard(id)
+        if (!event.isCtrlPressed) releaseModifiers()
+      }
       return true
     }
     if (event.keyCode == KeyEvent.KEYCODE_F && event.isCtrlPressed && event.isShiftPressed) {
@@ -490,6 +504,15 @@ class TerminalInputView(context: ThemedReactContext) : EditText(context), ReactP
   private fun syncLine(editable: Editable) {
     val edit = terminalLineEdit(sentLine, editable.toString())
     sentLine = editable.toString()
+    val pasteRest = ctrlPasteRemainder(edit.insert, ctrlActive, altActive)
+    if (pasteRest != null) {
+      write("\u007f".repeat(edit.deletes))
+      sessionId?.let(::pasteClipboard)
+      write(applyTerminalInputModifiers(pasteRest, ctrlLocked, altLocked))
+      releaseModifiers()
+      clearSilently()
+      return
+    }
     val modified = edit.insert.isNotEmpty() && (ctrlActive || altActive)
     val insert = if (modified) applyOneShotTerminalModifiers(edit.insert, ctrlActive, altActive, ctrlLocked, altLocked) else edit.insert
     write("\u007f".repeat(edit.deletes) + insert)

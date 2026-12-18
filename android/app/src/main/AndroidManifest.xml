@@ -48,5 +48,11 @@
         android:name=".terminal.RemoteAccessProvider"
         android:authorities="${applicationId}.remote"
         android:exported="true" />
+      <!-- Read-only temporary URI grants for sharing files from the file explorer. -->
+      <provider
+        android:name=".terminal.GuestFileShareProvider"
+        android:authorities="${applicationId}.fileshare"
+        android:exported="false"
+        android:grantUriPermissions="true" />
     </application>
 </manifest>

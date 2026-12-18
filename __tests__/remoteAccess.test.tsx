@@ -54,6 +54,25 @@ describe('remote access', () => {
       renderer?.root.findByProps({testID: 'remote-access-revoke'}).props.onPress();
       await Promise.resolve();
     });
+    // Revoke requires explicit confirmation before revoking the key.
+    expect(revoke).not.toHaveBeenCalled();
+    expect(renderer?.root.findAllByProps({testID: 'remote-access-revoke-confirm'}).length).toBeGreaterThan(0);
+
+    await ReactTestRenderer.act(async () => {
+      renderer?.root.findByProps({testID: 'remote-access-revoke-cancel'}).props.onPress();
+      await Promise.resolve();
+    });
+    expect(revoke).not.toHaveBeenCalled();
+    expect(renderer?.root.findAllByProps({testID: 'remote-access-revoke-confirm'})).toHaveLength(0);
+
+    await ReactTestRenderer.act(async () => {
+      renderer?.root.findByProps({testID: 'remote-access-revoke'}).props.onPress();
+      await Promise.resolve();
+    });
+    await ReactTestRenderer.act(async () => {
+      renderer?.root.findByProps({testID: 'remote-access-revoke-confirm-button'}).props.onPress();
+      await Promise.resolve();
+    });
     expect(revoke).toHaveBeenCalledWith('SHA256:abc');
     expect(renderer?.root.findAllByProps({testID: 'remote-access-computer'})).toHaveLength(0);
     await ReactTestRenderer.act(async () => { renderer?.unmount(); });

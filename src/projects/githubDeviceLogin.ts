@@ -4,6 +4,8 @@ export const GITHUB_AUTH_LOGIN_COMMAND = 'GH_BROWSER=/bin/true gh auth login' as
 
 const GITHUB_DEVICE_LOGIN_URL_SEARCH = /https:\/\/github\.com\/login\/device(?:\?[A-Za-z0-9._~!$'()*+,;=:@/?%&-]{1,256})?/g;
 const GITHUB_DEVICE_LOGIN_URL_PATTERN = /^https:\/\/github\.com\/login\/device(?:\?[A-Za-z0-9._~!$'()*+,;=:@/?%&-]{1,256})?$/;
+const GITHUB_ONE_TIME_CODE_LABELED = /one-time\s+code[:\s]+([A-Z0-9]{4}-[A-Z0-9]{4})\b/i;
+const GITHUB_ONE_TIME_CODE_HEX = /\b([A-F0-9]{4}-[A-F0-9]{4})\b/;
 
 function stripTerminalControlSequences(value: string): string {
   let clean = '';
@@ -55,6 +57,18 @@ export function findGithubDeviceLoginUrl(value: string): string | undefined {
     const start = match.index;
     const end = start + match[0].length;
     if (isBoundary(cleanValue[start - 1]) && isBoundary(cleanValue[end]) && isGithubDeviceLoginUrl(match[0])) return match[0];
+  }
+  return undefined;
+}
+
+/** Finds the 8-character `gh auth login` one-time code in terminal output. */
+export function findGithubDeviceCode(value: string): string | undefined {
+  const cleanValue = stripTerminalControlSequences(value);
+  const labeled = GITHUB_ONE_TIME_CODE_LABELED.exec(cleanValue);
+  if (labeled !== null) return labeled[1].toUpperCase();
+  if (findGithubDeviceLoginUrl(cleanValue) !== undefined) {
+    const hex = GITHUB_ONE_TIME_CODE_HEX.exec(cleanValue);
+    if (hex !== null) return hex[1];
   }
   return undefined;
 }

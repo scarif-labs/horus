@@ -83,22 +83,30 @@ export function appExitIssueUrl(
 type AppExitedOverlayProps = Readonly<{
   exit: AppExit;
   toolchain: TerminalToolchainTarget;
+  oomSummary?: string;
   onRestart: () => void;
   onReport: () => void;
   onBack?: () => void;
 }>;
 
 /** Covers the terminal after an app quits, with its last screen and next steps. */
-export function AppExitedOverlay({exit, toolchain, onRestart, onReport, onBack}: AppExitedOverlayProps): React.JSX.Element {
+export function AppExitedOverlay({exit, toolchain, oomSummary, onRestart, onReport, onBack}: AppExitedOverlayProps): React.JSX.Element {
   const label = toolchainInstallLabel(toolchain);
   const kind = appExitKind(toolchain, exit);
   const detail = exitDetail(exit);
+  const trimmedOomSummary = oomSummary !== undefined && oomSummary.trim().length > 0 ? oomSummary.trim() : undefined;
   return (
     <View style={styles.overlay} testID="terminal-app-exited">
       <View style={styles.content}>
         <HarnessMark size={48} toolchain={toolchain} />
         <Text style={styles.title}>{kind === 'closed' ? `${label} closed` : kind === 'command_failed' ? `${label} command failed` : kind === 'interrupted' ? `${label} interrupted` : `${label} quit unexpectedly`}</Text>
         {detail === undefined ? null : <Text style={styles.detail} testID="terminal-app-exited-detail">{detail}</Text>}
+        {trimmedOomSummary === undefined ? null : (
+          <View style={styles.oomBox} testID="terminal-app-exited-oom-box">
+            <Text style={styles.oomLabel}>LOW MEMORY EXIT</Text>
+            <Text style={styles.oomText} testID="terminal-app-exited-oom">{trimmedOomSummary}</Text>
+          </View>
+        )}
         {kind === 'command_failed' || kind === 'interrupted' ? <Text style={styles.advice} testID="terminal-app-exited-advice">{commandExitAdvice(toolchain, exit)}</Text> : null}
         {exit.output === undefined ? null : (
           <View style={styles.outputBox}>
@@ -135,6 +143,9 @@ const styles = StyleSheet.create({
   content: {alignItems: 'center', alignSelf: 'center', maxWidth: 420, width: '100%'},
   title: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 18, fontWeight: '800', marginTop: 16, textAlign: 'center'},
   detail: {color: uiColors.danger, fontFamily: UI_FONT_FAMILY, fontSize: 11, marginTop: 6},
+  oomBox: {alignSelf: 'stretch', backgroundColor: uiColors.panel, borderColor: uiColors.warning, borderRadius: 10, borderWidth: 1, marginTop: 14, paddingHorizontal: 12, paddingVertical: 10},
+  oomLabel: {color: uiColors.warning, fontFamily: UI_FONT_FAMILY, fontSize: 9, fontWeight: '800', letterSpacing: 0.9, marginBottom: 4},
+  oomText: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 11, lineHeight: 16},
   advice: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 12, lineHeight: 18, marginTop: 12, textAlign: 'center'},
   outputBox: {alignSelf: 'stretch', backgroundColor: uiColors.panel, borderColor: uiColors.border, borderRadius: 10, borderWidth: 1, marginTop: 20, paddingHorizontal: 12, paddingVertical: 10},
   outputLabel: {color: uiColors.muted, fontFamily: UI_FONT_FAMILY, fontSize: 9, letterSpacing: 0.9, marginBottom: 6},

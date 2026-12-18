@@ -1,13 +1,10 @@
 import React from 'react';
-import {StyleSheet, Text, TextInput, View} from 'react-native';
-import {AVATAR_IDS, usernameProblem, type AvatarId} from '../profile/profileStore';
-import {authStyles} from './AuthScreenLayout';
-import {uiColors} from './brand';
+import {StyleSheet, View} from 'react-native';
+import {AVATAR_IDS, DEFAULT_AVATAR_ID, usernameProblem, type AvatarId} from '../profile/profileStore';
 import {InteractivePressable as Pressable} from './InteractivePressable';
 import {AVATAR_LABELS, ProfileAvatar} from './ProfileAvatar';
-import {UI_FONT_FAMILY} from './typography';
 
-const MIN_PASSWORD_LENGTH = 4;
+export const MIN_PASSWORD_LENGTH = 4;
 
 export type AccountDraft = Readonly<{username: string; avatar: AvatarId; password: string}>;
 
@@ -22,24 +19,45 @@ export function useAccountDraft(existingUsernames: readonly string[] = []): Read
   confirmation: string;
   setConfirmation: (confirmation: string) => void;
   error: string | undefined;
+  clearError: () => void;
+  /** What is wrong with the username as typed, without showing it. */
+  usernameIssue: string | undefined;
+  /** Checks the username alone (the first half of the setup), showing what is wrong. */
+  validateUsername: () => boolean;
   /** The finished user, or undefined after showing what is wrong. */
   validate: () => AccountDraft | undefined;
 }> {
-  const [avatar, setAvatar] = React.useState<AvatarId>('falcon');
+  const [avatar, setAvatar] = React.useState<AvatarId>(DEFAULT_AVATAR_ID);
   const [username, setUsernameRaw] = React.useState('');
-  const [password, setPassword] = React.useState('');
-  const [confirmation, setConfirmation] = React.useState('');
+  const [password, setPasswordRaw] = React.useState('');
+  const [confirmation, setConfirmationRaw] = React.useState('');
   const [error, setError] = React.useState<string | undefined>();
+  const clearError = React.useCallback(() => setError(undefined), []);
   // Linux logins are lowercase; fold as the user types instead of rejecting.
-  const setUsername = React.useCallback((value: string) => setUsernameRaw(value.toLowerCase().replace(/\s/g, '')), []);
+  // Editing a field retires the last submit's error; the live hints take over.
+  const setUsername = React.useCallback((value: string) => {
+    setUsernameRaw(value.toLowerCase().replace(/\s/g, ''));
+    setError(undefined);
+  }, []);
+  const setPassword = React.useCallback((value: string) => {
+    setPasswordRaw(value);
+    setError(undefined);
+  }, []);
+  const setConfirmation = React.useCallback((value: string) => {
+    setConfirmationRaw(value);
+    setError(undefined);
+  }, []);
+  const usernameIssue = React.useMemo(
+    () => usernameProblem(username) ?? (existingUsernames.includes(username) ? 'That username is already in use.' : undefined),
+    [existingUsernames, username],
+  );
+  const validateUsername = React.useCallback((): boolean => {
+    setError(usernameIssue);
+    return usernameIssue === undefined;
+  }, [usernameIssue]);
   const validate = React.useCallback((): AccountDraft | undefined => {
-    const problem = usernameProblem(username);
-    if (problem !== undefined) {
-      setError(problem);
-      return undefined;
-    }
-    if (existingUsernames.includes(username)) {
-      setError('That username is already in use.');
+    if (usernameIssue !== undefined) {
+      setError(usernameIssue);
       return undefined;
     }
     if (password.length < MIN_PASSWORD_LENGTH) {
@@ -52,19 +70,33 @@ export function useAccountDraft(existingUsernames: readonly string[] = []): Read
     }
     setError(undefined);
     return {username, avatar, password};
-  }, [avatar, confirmation, existingUsernames, password, username]);
-  return {avatar, setAvatar, username, setUsername, password, setPassword, confirmation, setConfirmation, error, validate};
+  }, [avatar, confirmation, password, username, usernameIssue]);
+  return {
+    avatar,
+    setAvatar,
+    username,
+    setUsername,
+    password,
+    setPassword,
+    confirmation,
+    setConfirmation,
+    error,
+    clearError,
+    usernameIssue,
+    validateUsername,
+    validate,
+  };
 }
 
-type AccountFormProps = Readonly<{
-  draft: ReturnType<typeof useAccountDraft>;
-  onSubmit: () => void;
-  /** The distribution the user lives in, for the note under the fields. */
-  distroName: string;
+export type AccountDraftState = ReturnType<typeof useAccountDraft>;
+
+type AvatarPickerProps = Readonly<{
+  value: AvatarId;
+  onChange: (avatar: AvatarId) => void;
 }>;
 
-/** The nine hieroglyphs, three across; also used to change the signed-in user's. */
-export function AvatarPicker({value, onChange}: Readonly<{value: AvatarId; onChange: (avatar: AvatarId) => void}>): React.JSX.Element {
+/** The fifteen seals as a 5×3 grid (Account screen). New users swipe a carousel instead (AccountBeats). */
+export function AvatarPicker({value, onChange}: AvatarPickerProps): React.JSX.Element {
   return (
     <View accessibilityRole="radiogroup" style={styles.grid} testID="account-avatars">
       {AVATAR_IDS.map(id => {
@@ -76,9 +108,9 @@ export function AvatarPicker({value, onChange}: Readonly<{value: AvatarId; onCha
             accessibilityRole="radio"
             accessibilityState={{checked: selected}}
             onPress={() => onChange(id)}
-            style={styles.cell}
+            style={[styles.cell, !selected && styles.cellDim]}
             testID={`account-avatar-${id}${selected ? '-selected' : ''}`}>
-            <ProfileAvatar avatar={id} selected={selected} size={60} />
+            <ProfileAvatar avatar={id} size={44} />
           </Pressable>
         );
       })}
@@ -86,70 +118,10 @@ export function AvatarPicker({value, onChange}: Readonly<{value: AvatarId; onCha
   );
 }
 
-/** Pick a hieroglyph, a Linux username, and a password. */
-export function AccountForm({draft, onSubmit, distroName}: AccountFormProps): React.JSX.Element {
-  const passwordRef = React.useRef<React.ElementRef<typeof TextInput>>(null);
-  const confirmRef = React.useRef<React.ElementRef<typeof TextInput>>(null);
-  return (
-    <View>
-      <AvatarPicker onChange={draft.setAvatar} value={draft.avatar} />
-      <TextInput
-        accessibilityLabel="Username"
-        autoCapitalize="none"
-        autoComplete="off"
-        autoCorrect={false}
-        maxLength={32}
-        onChangeText={draft.setUsername}
-        onSubmitEditing={() => passwordRef.current?.focus()}
-        placeholder="Username"
-        placeholderTextColor={uiColors.subdued}
-        returnKeyType="next"
-        style={[authStyles.input, styles.field]}
-        submitBehavior="submit"
-        testID="account-username"
-        value={draft.username} />
-      <Text accessibilityLabel={`${draft.username.length} of 32 characters used`} style={styles.note} testID="account-username-count">{`${draft.username.length}/32`}</Text>
-      <TextInput
-        accessibilityLabel="Create password"
-        autoCapitalize="none"
-        autoCorrect={false}
-        onChangeText={draft.setPassword}
-        onSubmitEditing={() => confirmRef.current?.focus()}
-        placeholder="Create password"
-        placeholderTextColor={uiColors.subdued}
-        ref={passwordRef}
-        returnKeyType="next"
-        secureTextEntry
-        style={[authStyles.input, styles.field]}
-        submitBehavior="submit"
-        testID="account-password"
-        value={draft.password} />
-      <TextInput
-        accessibilityLabel="Repeat password"
-        autoCapitalize="none"
-        autoCorrect={false}
-        onChangeText={draft.setConfirmation}
-        onSubmitEditing={onSubmit}
-        placeholder="Repeat password"
-        placeholderTextColor={uiColors.subdued}
-        ref={confirmRef}
-        returnKeyType="done"
-        secureTextEntry
-        style={[authStyles.input, styles.field]}
-        testID="account-password-confirm"
-        value={draft.confirmation} />
-      <Text style={styles.note}>
-        {`Your login in ${distroName}, with a home of its own. The password stays on this phone and can’t be recovered.`}
-      </Text>
-      {draft.error === undefined ? null : <Text style={authStyles.error} testID="account-error">{draft.error}</Text>}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  // Three across: 60 dp avatars with 6 dp around each.
-  grid: {alignSelf: 'center', flexDirection: 'row', flexWrap: 'wrap', marginBottom: 6, width: 3 * 72},
-  cell: {alignItems: 'center', justifyContent: 'center', padding: 6},
-  field: {marginTop: 10},
-  note: {color: uiColors.subdued, fontFamily: UI_FONT_FAMILY, fontSize: 10, lineHeight: 15, marginTop: 10},
+  // Five across: 44 dp avatars with 5 dp around each, narrow enough for a 360 dp screen's card.
+  grid: {alignSelf: 'center', flexDirection: 'row', flexWrap: 'wrap', marginBottom: 6, width: 5 * 54},
+  cell: {alignItems: 'center', justifyContent: 'center', padding: 5},
+  // With no tile behind the seals, the chosen one is the one at full strength.
+  cellDim: {opacity: 0.38},
 });

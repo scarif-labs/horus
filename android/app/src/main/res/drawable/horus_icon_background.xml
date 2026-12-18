@@ -1,9 +1,29 @@
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <gradient
-        android:type="radial"
-        android:centerX="50%"
-        android:centerY="44%"
-        android:gradientRadius="82dp"
-        android:startColor="@color/horus_icon_gradient_center"
-        android:endColor="@color/horus_icon_gradient_edge" />
-</shape>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/horus_icon_gradient_center" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:centerX="47%"
+                android:centerY="46%"
+                android:gradientRadius="42dp"
+                android:startColor="@color/horus_icon_emerald_glow_mid"
+                android:endColor="@color/horus_icon_emerald_glow_end" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:centerX="47%"
+                android:centerY="46%"
+                android:gradientRadius="22dp"
+                android:startColor="@color/horus_icon_emerald_glow"
+                android:endColor="@color/horus_icon_emerald_glow_end" />
+        </shape>
+    </item>
+</layer-list>

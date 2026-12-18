@@ -67,4 +67,41 @@ class TerminalSessionSettingsTest {
       }
     }
   }
+
+  @Test
+  fun `low memory mode and auto hibernate idle round-trip and preserve other keys`() {
+    val root = Files.createTempDirectory("horus-session-settings-memory").toFile()
+    try {
+      val file = root.resolve("settings/session-settings.json")
+      val settings = TerminalSessionSettings(file)
+      assertEquals(LowMemoryMode.AUTO, settings.readLowMemoryMode())
+      assertTrue(settings.readAutoHibernateIdle(defaultValue = true))
+      assertFalse(settings.readAutoHibernateIdle(defaultValue = false))
+      assertEquals(1, settings.readLimit(defaultLimit = 1))
+
+      assertTrue(settings.writeLimit(3))
+      assertTrue(settings.writeLowMemoryMode(LowMemoryMode.ON))
+      assertTrue(settings.writeAutoHibernateIdle(false))
+
+      assertEquals(LowMemoryMode.ON, settings.readLowMemoryMode())
+      assertFalse(settings.readAutoHibernateIdle(defaultValue = true))
+      assertEquals(3, settings.readLimit(defaultLimit = 1))
+
+      assertTrue(settings.writeLowMemoryMode(LowMemoryMode.OFF))
+      assertTrue(settings.writeAutoHibernateIdle(true))
+
+      assertEquals(LowMemoryMode.OFF, settings.readLowMemoryMode())
+      assertTrue(settings.readAutoHibernateIdle(defaultValue = false))
+      assertEquals(3, settings.readLimit(defaultLimit = 1))
+
+      // Unknown lowMemoryMode values fall back to AUTO without crashing.
+      file.writeText("{\"lowMemoryMode\":\"turbo\",\"autoHibernateIdle\":false}")
+      assertEquals(LowMemoryMode.AUTO, settings.readLowMemoryMode())
+      assertFalse(settings.readAutoHibernateIdle(defaultValue = true))
+    } finally {
+      Files.walk(root.toPath()).use { paths ->
+        paths.sorted(Comparator.reverseOrder()).forEach { path -> Files.deleteIfExists(path) }
+      }
+    }
+  }
 }

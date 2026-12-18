@@ -412,6 +412,14 @@ describe('session list validator', () => {
     expect(isListTerminalSessionsResponse(list([{...session, command: 7}]), 'list-1')).toBe(false);
     expect(isListTerminalSessionsResponse(list([{...session, command: 'x'.repeat(4097)}]), 'list-1')).toBe(false);
   });
+
+  test('accepts optional turnState working or idle and rejects invalid values', () => {
+    expect(isListTerminalSessionsResponse(list([{...session, turnState: 'working'}]), 'list-1')).toBe(true);
+    expect(isListTerminalSessionsResponse(list([{...session, turnState: 'idle'}]), 'list-1')).toBe(true);
+    expect(isListTerminalSessionsResponse(list([{...session, turnState: 'busy'}]), 'list-1')).toBe(false);
+    expect(isListTerminalSessionsResponse(list([{...session, turnState: ''}]), 'list-1')).toBe(false);
+    expect(isListTerminalSessionsResponse(list([{...session, turnState: 1}]), 'list-1')).toBe(false);
+  });
 });
 
 describe('session event validators', () => {

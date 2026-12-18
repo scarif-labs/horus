@@ -1,6 +1,7 @@
 import React from 'react';
 import {Image, StyleSheet, type ImageStyle, type StyleProp} from 'react-native';
-import {uiColors} from './brand';
+import {useTheme} from '../desktop/ThemeContext';
+import type {ThemeTokens} from '../terminal/palette';
 
 /**
  * Folder and file icons, shared by the project chooser and the file
@@ -14,8 +15,29 @@ import {uiColors} from './brand';
  * - bell, battery: the background permissions
  * - check: a completed item
  * - layers, laptop, book: the Sessions, Remote access and Help settings
+ * - palette, memory, terminal, download, user, alert: Settings navigation and notices
+ * - gear: the Settings app in the dock
  */
-export type EntryIconKind = 'folder' | 'folder-outline' | 'file' | 'refresh' | 'bell' | 'battery' | 'check' | 'layers' | 'laptop' | 'book';
+export type EntryIconKind =
+  | 'folder'
+  | 'folder-outline'
+  | 'file'
+  | 'refresh'
+  | 'bell'
+  | 'battery'
+  | 'check'
+  | 'layers'
+  | 'laptop'
+  | 'book'
+  | 'palette'
+  | 'memory'
+  | 'terminal'
+  | 'download'
+  | 'user'
+  | 'alert'
+  | 'plus'
+  | 'search'
+  | 'gear';
 
 const SOURCES = {
   folder: require('../../assets/ui/folder.png'),
@@ -28,31 +50,43 @@ const SOURCES = {
   layers: require('../../assets/ui/layers.png'),
   laptop: require('../../assets/ui/laptop.png'),
   book: require('../../assets/ui/book.png'),
+  palette: require('../../assets/ui/palette.png'),
+  memory: require('../../assets/ui/memory.png'),
+  terminal: require('../../assets/ui/terminal.png'),
+  download: require('../../assets/ui/download.png'),
+  user: require('../../assets/ui/user.png'),
+  alert: require('../../assets/ui/alert.png'),
+  plus: require('../../assets/ui/plus.png'),
+  search: require('../../assets/ui/search.png'),
+  gear: require('../../assets/ui/gear.png'),
 } as const;
 
-const DEFAULT_TINT: Record<EntryIconKind, string> = {
-  folder: uiColors.accent,
-  'folder-outline': uiColors.muted,
-  file: uiColors.muted,
-  refresh: uiColors.accent,
-  bell: uiColors.ink,
-  battery: uiColors.ink,
-  check: uiColors.background,
-  layers: uiColors.ink,
-  laptop: uiColors.ink,
-  book: uiColors.ink,
-};
+function defaultTintFor(kind: EntryIconKind, theme: ThemeTokens): string {
+  switch (kind) {
+    case 'folder':
+    case 'refresh':
+      return theme.accent;
+    case 'folder-outline':
+    case 'file':
+      return theme.muted;
+    case 'check':
+      return theme.background;
+    default:
+      return theme.ink;
+  }
+}
 
 type EntryIconProps = Readonly<{kind: EntryIconKind; size?: number; tint?: string; style?: StyleProp<ImageStyle>}>;
 
 export function EntryIcon({kind, size = 24, tint, style}: EntryIconProps): React.JSX.Element {
+  const theme = useTheme();
   return (
     <Image
       accessibilityElementsHidden
       importantForAccessibility="no"
       resizeMode="contain"
       source={SOURCES[kind]}
-      style={[styles.icon, {height: size, tintColor: tint ?? DEFAULT_TINT[kind], width: size}, style]}
+      style={[styles.icon, {height: size, tintColor: tint ?? defaultTintFor(kind, theme), width: size}, style]}
       testID={`entry-icon-${kind}`}
     />
   );

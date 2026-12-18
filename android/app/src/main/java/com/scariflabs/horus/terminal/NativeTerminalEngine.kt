@@ -43,12 +43,35 @@ internal object NativeTerminalEngineRegistry {
    * Receives the session id when an engine skips output it never saw. The caller should make the app redraw.
    */
   @Volatile private var defaultBackend: TerminalEngineBackend = TerminalEngineBackend.LIBGHOSTTY
+  @Volatile private var scrollbackMaxBytes: Long = DEFAULT_SCROLLBACK_MAX_BYTES
+
+  private const val DEFAULT_SCROLLBACK_MAX_BYTES = 10L * 1024L * 1024L
 
   fun setDefaultBackend(backend: TerminalEngineBackend) {
     defaultBackend = backend
   }
 
   fun getDefaultBackend(): TerminalEngineBackend = defaultBackend
+
+  fun configureScrollbackMaxBytes(maxBytes: Long) {
+    val bounded = maxBytes.coerceIn(512L * 1024L, 32L * 1024L * 1024L)
+    scrollbackMaxBytes = bounded
+    engines.values.forEach { it.setScrollbackLimit(bounded) }
+  }
+
+  fun getScrollbackMaxBytes(): Long = scrollbackMaxBytes
+
+  /** Compresses scrollback and drops transient caches on one detached/minimized session. */
+  fun trimSession(sessionId: String, aggressive: Boolean = true) {
+    engines[sessionId]?.trimMemory(aggressive)
+  }
+
+  /** Compresses scrollback and drops caches across all live engines (e.g. onTrimMemory). */
+  fun trimAll(aggressive: Boolean = true) {
+    engines.values.forEach { it.trimMemory(aggressive) }
+  }
+
+  fun totalMemoryUsageBytes(): Long = engines.values.sumOf { it.memoryUsageBytes() }
 
   fun configureOutputGapListener(listener: ((String) -> Unit)?) {
     outputGapListener = listener
@@ -170,6 +193,16 @@ internal class NativeTerminalEngine(
     (delegate as? LibghosttyTerminalBackend)?.withHandle(block)
 
   private val native: LibghosttyTerminalBackend? get() = delegate as? LibghosttyTerminalBackend
+
+  fun setScrollbackLimit(maxBytes: Long) {
+    native?.setScrollbackLimit(maxBytes)
+  }
+
+  fun trimMemory(aggressive: Boolean = true) {
+    native?.trimMemory(aggressive)
+  }
+
+  fun memoryUsageBytes(): Long = native?.memoryUsageBytes() ?: 0L
 
   /**
    * Moves the viewport: follow the active area, or show screen row [topRow]
@@ -470,6 +503,10 @@ internal class LibghosttyTerminalBackend(
     private const val HDR_PROGRESS = 31
     private const val HDR_SLOTS = 32
     private const val DIRTY_FALSE = 0
+    private const val COMPRESS_UNSUPPORTED = 0
+    private const val COMPRESS_PENDING = 1
+    private const val IDLE_COMPRESS_WAIT_MS = 1_500L
+    private const val INCREMENTAL_COMPRESS_STEP_MS = 40L
     private val NO_SEARCH_UPDATE = Any()
   }
 
@@ -480,6 +517,7 @@ internal class LibghosttyTerminalBackend(
     data class Output(val seq: Long, val bytes: ByteArray) : Command
     data class Resize(val rows: Int, val columns: Int, val applied: CountDownLatch? = null) : Command
     data class SearchStep(val older: Boolean) : Command
+    data class Trim(val aggressive: Boolean) : Command
     /** Publish a frame now: the viewport, selection, or search query changed. */
     object Wake : Command
   }
@@ -536,6 +574,7 @@ internal class LibghosttyTerminalBackend(
     val h = TerminalPtyJni.nativeEngineCreate(requestedColumns, requestedRows, -1)
     check(h != 0L) { "Failed to create libghostty-vt native terminal engine" }
     nativeHandle = h
+    TerminalPtyJni.nativeEngineSetScrollbackLimit(h, NativeTerminalEngineRegistry.getScrollbackMaxBytes())
 
     publishedFrame = syncRender() ?: createEmptyFrame()
 
@@ -544,6 +583,23 @@ internal class LibghosttyTerminalBackend(
       start()
     }
   }
+
+  fun setScrollbackLimit(maxBytes: Long) {
+    withHandle { h -> TerminalPtyJni.nativeEngineSetScrollbackLimit(h, maxBytes) }
+  }
+
+  fun trimMemory(aggressive: Boolean = true) {
+    if (closed.get()) return
+    // Enqueue onto the parser thread so caches & renderBuffer stay single-threaded.
+    if (!commands.offer(Command.Trim(aggressive))) {
+      // Queue full: at least reclaim native scrollback pages under nativeLock.
+      withHandle { h -> TerminalPtyJni.nativeEngineCompress(h, full = true) }
+    }
+  }
+
+  fun memoryUsageBytes(): Long = withHandle { h ->
+    TerminalPtyJni.nativeEngineMemoryUsageBytes(h)
+  } ?: 0L
 
   override fun currentFrame(): Frame = publishedFrame
 
@@ -635,6 +691,13 @@ internal class LibghosttyTerminalBackend(
       if (h != 0L) {
         TerminalPtyJni.nativeEngineDestroy(h)
       }
+      normalRowCache.clear()
+      alternateRowCache.clear()
+      scratchRowCache.clear()
+      if (renderBuffer.capacity() > DEFAULT_RENDER_BUFFER_SIZE) {
+        renderBuffer = ByteBuffer.allocateDirect(0).order(ByteOrder.LITTLE_ENDIAN)
+      }
+      publishedFrame = createEmptyFrame()
     }
   }
 
@@ -644,9 +707,47 @@ internal class LibghosttyTerminalBackend(
   }
 
   private fun parseLoop() {
+    var compressionSupported = true
+    var compressionPending = false
+    var lastCompressedActivity = Long.MIN_VALUE
     try {
       while (!closed.get()) {
-        val first = commands.take()
+        val waitMs = if (compressionSupported && compressionPending) {
+          INCREMENTAL_COMPRESS_STEP_MS
+        } else {
+          IDLE_COMPRESS_WAIT_MS
+        }
+        val first = commands.poll(waitMs, TimeUnit.MILLISECONDS)
+        if (first == null) {
+          if (compressionSupported) {
+            val activity = withHandle { h -> TerminalPtyJni.nativeEngineCompressionActivity(h) } ?: continue
+            if (compressionPending || activity != lastCompressedActivity) {
+              val res = withHandle { h -> TerminalPtyJni.nativeEngineCompress(h, full = false) }
+                ?: COMPRESS_UNSUPPORTED
+              when (res) {
+                COMPRESS_UNSUPPORTED -> {
+                  compressionSupported = false
+                  compressionPending = false
+                }
+                COMPRESS_PENDING -> compressionPending = true
+                else -> {
+                  compressionPending = false
+                  lastCompressedActivity = activity
+                }
+              }
+            }
+          }
+          continue
+        }
+        if (first is Command.Trim) {
+          applyTrim(first.aggressive)
+          if (compressionSupported) {
+            compressionPending = false
+            lastCompressedActivity = withHandle { h -> TerminalPtyJni.nativeEngineCompressionActivity(h) }
+              ?: lastCompressedActivity
+          }
+          continue
+        }
         apply(first)
 
         // Output is batched into one frame; a wake, resize, or search step
@@ -664,6 +765,10 @@ internal class LibghosttyTerminalBackend(
             val remaining = deadline - now
             if (remaining <= 0L) break
             val next = commands.poll(remaining, TimeUnit.NANOSECONDS) ?: break
+            if (next is Command.Trim) {
+              applyTrim(next.aggressive)
+              break
+            }
             apply(next)
             if ((next is Command.Wake || next is Command.SearchStep || next is Command.Resize) && !synchronizedOutput) break
             lastAppliedAt = System.nanoTime()
@@ -673,6 +778,17 @@ internal class LibghosttyTerminalBackend(
       }
     } catch (_: InterruptedException) {
       Thread.currentThread().interrupt()
+    }
+  }
+
+  private fun applyTrim(aggressive: Boolean) {
+    withHandle { h -> TerminalPtyJni.nativeEngineCompress(h, full = true) }
+    normalRowCache.clear()
+    alternateRowCache.clear()
+    scratchRowCache.clear()
+    lastHeaderValid = false
+    if (aggressive && renderBuffer.capacity() > DEFAULT_RENDER_BUFFER_SIZE) {
+      renderBuffer = ByteBuffer.allocateDirect(DEFAULT_RENDER_BUFFER_SIZE).order(ByteOrder.LITTLE_ENDIAN)
     }
   }
 
@@ -731,6 +847,7 @@ internal class LibghosttyTerminalBackend(
         }
       }
       Command.Wake -> wakeQueued.set(false)
+      is Command.Trim -> applyTrim(command.aggressive)
     }
   }
 
@@ -894,6 +1011,7 @@ internal class LibghosttyTerminalBackend(
     } else {
       scratchRowCache = normalRowCache
       normalRowCache = nextCache
+      if (alternateRowCache.isNotEmpty()) alternateRowCache.clear()
     }
     scratchRowCache.clear()
 

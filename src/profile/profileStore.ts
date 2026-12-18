@@ -6,9 +6,28 @@ export type LinuxDistro = (typeof LINUX_DISTROS)[number];
 
 export const DISTRO_NAMES: Readonly<Record<LinuxDistro, string>> = {alpine: 'Alpine', debian: 'Debian'};
 
-/** Avatar ids, mirrored from ProfileUsersCore.AVATARS; each names an image in assets/avatars. */
-export const AVATAR_IDS = ['falcon', 'ibis', 'jackal', 'cat', 'cobra', 'scarab', 'lotus', 'papyrus', 'sun-disk'] as const;
+/** Avatar ids, mirrored from ProfileUsersCore.AVATARS; each names an ink/accent mask pair in assets/avatars. */
+export const AVATAR_IDS = [
+  'moth', 'moon', 'key', 'quill', 'seashell', 'crystal', 'hourglass', 'skull',
+  'candle', 'potion', 'lantern', 'bell-jar', 'book', 'bird-skull', 'scales',
+] as const;
 export type AvatarId = (typeof AVATAR_IDS)[number];
+
+/** The seal a new user starts with, and what an unknown stored id falls back to. Mirrors ProfileUsersCore.DEFAULT_AVATAR. */
+export const DEFAULT_AVATAR_ID: AvatarId = 'moon';
+
+/** The Egyptian seals Horus first shipped and the seal each became. Mirrors ProfileUsersCore.LEGACY_AVATARS. */
+export const LEGACY_AVATAR_IDS: Readonly<Record<string, AvatarId>> = {
+  falcon: 'moth',
+  ibis: 'quill',
+  jackal: 'skull',
+  cat: 'moon',
+  cobra: 'potion',
+  scarab: 'hourglass',
+  lotus: 'bell-jar',
+  papyrus: 'book',
+  'sun-disk': 'candle',
+};
 
 /** One Linux user. The username is the real account name inside that distribution. */
 export type ProfileUser = Readonly<{
@@ -55,6 +74,13 @@ export function isAvatarId(value: unknown): value is AvatarId {
   return typeof value === 'string' && (AVATAR_IDS as readonly string[]).includes(value);
 }
 
+/** A stored avatar as a current id: legacy seals map to their successor, anything else to the default. */
+export function migrateAvatarId(value: unknown): AvatarId {
+  if (isAvatarId(value)) return value;
+  const legacy = typeof value === 'string' && Object.hasOwn(LEGACY_AVATAR_IDS, value) ? LEGACY_AVATAR_IDS[value] : undefined;
+  return legacy ?? DEFAULT_AVATAR_ID;
+}
+
 const USERNAME_PATTERN = /^[a-z_][a-z0-9_-]{0,31}$/;
 /** Mirrors ProfileUsersCore.RESERVED_USERNAMES: names a guest system account already uses. */
 const RESERVED_USERNAMES = new Set([
@@ -79,14 +105,17 @@ export function usernameProblem(username: string): string | undefined {
   return undefined;
 }
 
-function isProfileUser(value: unknown): value is ProfileUser {
-  return (
-    isRecord(value) &&
-    isLinuxDistro(value.distro) &&
-    typeof value.username === 'string' &&
-    usernameProblem(value.username) === undefined &&
-    isAvatarId(value.avatar)
-  );
+/** A stored user, with an old or unknown avatar migrated; the next save persists it. */
+function parseProfileUser(value: unknown): ProfileUser | null {
+  if (
+    !isRecord(value) ||
+    !isLinuxDistro(value.distro) ||
+    typeof value.username !== 'string' ||
+    usernameProblem(value.username) !== undefined
+  ) {
+    return null;
+  }
+  return {distro: value.distro, username: value.username, avatar: migrateAvatarId(value.avatar)};
 }
 
 export async function readUserProfile(): Promise<UserProfile | null> {
@@ -95,7 +124,7 @@ export async function readUserProfile(): Promise<UserProfile | null> {
   try {
     const response = await module.getProfile();
     if (!isRecord(response) || response.configured !== true || !Array.isArray(response.users)) return null;
-    const users = response.users.filter(isProfileUser);
+    const users = response.users.map(parseProfileUser).filter((user): user is ProfileUser => user !== null);
     const distros = new Set(users.map(user => user.distro));
     if (users.length === 0 || users.length !== response.users.length || distros.size !== users.length) return null;
     return response.accountIntro === true ? {users, accountIntro: true} : {users};

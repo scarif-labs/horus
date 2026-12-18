@@ -1,35 +1,64 @@
 import React from 'react';
 import {ActivityIndicator, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {useTheme} from '../desktop/ThemeContext';
 import {ScreenShell} from '../screen/ScreenShell';
 import {DISTRO_NAMES, LINUX_DISTROS, saveUserProfile, type LinuxDistro, type ProfileUser} from '../profile/profileStore';
 import {rootfsForDistro} from '../terminal/distroContract';
 import {installRootfs} from '../terminal/runtimeStatus';
 import nativeTerminalRuntime, {type RootfsInstallProgressResponse} from '../native/NativeTerminalRuntime';
-import {AccountForm, useAccountDraft, type AccountDraft} from './AccountForm';
+import {AccountBeats, type AccountBeat} from './AccountBeats';
+import {useAccountDraft, type AccountDraft} from './AccountForm';
 import {authStyles} from './AuthScreenLayout';
-import {BrandBackButton, BrandHeader, uiColors} from './brand';
+import {BrandBackButton, uiColors} from './brand';
 import {EntryIcon} from './EntryIcon';
 import {InteractivePressable as Pressable} from './InteractivePressable';
-import {UI_FONT_FAMILY} from './typography';
+import {ProfileAvatar} from './ProfileAvatar';
+import {MONO_FONT_FAMILY, UI_FONT_FAMILY} from './typography';
 import {useHardwareBack} from './useHardwareBack';
 
 const ADD_USER_REQUEST_ID = 'horus-add-user-1';
+// The profile icon at the size the password step showed it.
+const IDENTITY_SIZE = 118;
+// Where the bar rests once Linux is installed and the user is being saved.
+const CREATE_FRACTION = 0.98;
+
+/** What the install is doing, and how far along the whole install is (0–1) when known. */
+export type AddUserInstallProgress = Readonly<{label: string; fraction: number; percent?: number}>;
+
+// Where each stage sits on the one bar; the download fills most of it.
+const STAGE_SPAN: Readonly<Record<string, readonly [number, number]>> = {
+  checking: [0, 0.03],
+  download: [0.03, 0.7],
+  verify: [0.7, 0.76],
+  extract: [0.76, 0.88],
+  probe: [0.88, 0.94],
+  promote: [0.94, 0.97],
+};
 
 export function addUserInstallDetail(progress: RootfsInstallProgressResponse | undefined): string | undefined {
+  const current = addUserInstallProgress(progress);
+  return current === undefined ? undefined : current.percent === undefined ? current.label : `${current.label} ${current.percent}%`;
+}
+
+export function addUserInstallProgress(progress: RootfsInstallProgressResponse | undefined): AddUserInstallProgress | undefined {
   if (progress?.status !== 'working' || progress.requestId !== ADD_USER_REQUEST_ID) return undefined;
+  const span = STAGE_SPAN[progress.stage ?? ''];
+  if (span === undefined) return undefined;
   switch (progress.stage) {
-    case 'checking': return 'Checking Linux files…';
     case 'download': {
       const downloaded = progress.downloadedBytes;
       const total = progress.totalBytes;
-      return typeof downloaded === 'number' && typeof total === 'number' && Number.isFinite(downloaded) && Number.isFinite(total) && total > 0
-        ? `Downloading Linux… ${Math.min(100, Math.max(0, Math.floor(downloaded * 100 / total)))}%`
-        : 'Downloading Linux…';
+      if (typeof downloaded === 'number' && typeof total === 'number' && Number.isFinite(downloaded) && Number.isFinite(total) && total > 0) {
+        const percent = Math.min(100, Math.max(0, Math.floor(downloaded * 100 / total)));
+        return {label: 'Downloading Linux…', fraction: span[0] + (span[1] - span[0]) * percent / 100, percent};
+      }
+      return {label: 'Downloading Linux…', fraction: span[0]};
     }
-    case 'verify': return 'Checking the download…';
-    case 'extract': return 'Unpacking Linux…';
-    case 'probe': return 'Checking Linux can start…';
-    case 'promote': return 'Finishing installation…';
+    case 'checking': return {label: 'Checking Linux files…', fraction: span[0]};
+    case 'verify': return {label: 'Checking the download…', fraction: span[0]};
+    case 'extract': return {label: 'Unpacking Linux…', fraction: span[0]};
+    case 'probe': return {label: 'Checking Linux can start…', fraction: span[0]};
+    case 'promote': return {label: 'Finishing installation…', fraction: span[0]};
     default: return undefined;
   }
 }
@@ -37,7 +66,7 @@ export function addUserInstallDetail(progress: RootfsInstallProgressResponse | u
 export type AddUserActions = Readonly<{
   /** Installs [distro]'s rootfs beside the active one, without switching new sessions to it. */
   installBeside: (distro: LinuxDistro) => Promise<Readonly<{kind: 'success'}> | Readonly<{kind: 'error'; errorCode: string}>>;
-  readInstallProgress?: () => Promise<string | undefined>;
+  readInstallProgress?: () => Promise<AddUserInstallProgress | undefined>;
   createUser: (user: ProfileUser & Readonly<{password: string}>) => Promise<Readonly<{kind: 'success'}> | Readonly<{kind: 'error'; code: string}>>;
 }>;
 
@@ -48,7 +77,7 @@ const DEFAULT_ACTIONS: AddUserActions = {
     const installed = await installRootfs(ADD_USER_REQUEST_ID, undefined, {rootfsId: entry.rootfsId, makeActive: false});
     return installed.kind === 'success' ? {kind: 'success'} : {kind: 'error', errorCode: installed.errorCode};
   },
-  readInstallProgress: async () => addUserInstallDetail(await nativeTerminalRuntime?.readRootfsInstallProgress()),
+  readInstallProgress: async () => addUserInstallProgress(await nativeTerminalRuntime?.readRootfsInstallProgress()),
   createUser: saveUserProfile,
 };
 
@@ -110,18 +139,22 @@ function createFailureMessage(name: string, errorCode: string): string {
 }
 
 /**
- * Adds the user for the distribution that has none: the same hieroglyph,
+ * Adds the user for the distribution that has none: the same seal,
  * username, and password as onboarding. The distribution installs beside the
  * current one; the new user switches to it by signing in.
  */
 export function AddUserScreen({existingUsers, onBack, onCreated, actions = DEFAULT_ACTIONS}: AddUserScreenProps): React.JSX.Element {
   const distro = LINUX_DISTROS.find(candidate => !existingUsers.some(user => user.distro === candidate));
+  const theme = useTheme();
   const account = useAccountDraft(existingUsers.map(user => user.username));
+  const [beat, setBeat] = React.useState<AccountBeat>('name');
   const installBeside = actions.installBeside;
   const [progress, setProgress] = React.useState<Progress>({kind: 'form'});
-  const [installDetail, setInstallDetail] = React.useState<string | undefined>();
+  const [installProgress, setInstallProgress] = React.useState<AddUserInstallProgress | undefined>();
   const mountedRef = React.useRef(true);
   const installedDistroRef = React.useRef<LinuxDistro | undefined>(undefined);
+  // A failure keeps the bar where it stopped.
+  const lastFractionRef = React.useRef(0);
   React.useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -130,17 +163,24 @@ export function AddUserScreen({existingUsers, onBack, onCreated, actions = DEFAU
   React.useEffect(() => {
     const read = actions.readInstallProgress;
     if (progress.kind !== 'installing' || read === undefined) {
-      setInstallDetail(undefined);
+      setInstallProgress(undefined);
       return undefined;
     }
     let active = true;
-    const poll = () => { read().then(value => { if (active) setInstallDetail(value); }).catch(() => undefined); };
+    const poll = () => { read().then(value => { if (active) setInstallProgress(value); }).catch(() => undefined); };
     poll();
     const timer = setInterval(poll, 500);
     return () => { active = false; clearInterval(timer); };
   }, [actions.readInstallProgress, progress.kind]);
+  const clearAccountError = account.clearError;
   useHardwareBack(true, () => {
-    if (!busy) onBack();
+    if (busy) return true;
+    if (progress.kind === 'form' && beat === 'password') {
+      clearAccountError();
+      setBeat('name');
+    } else {
+      onBack();
+    }
     return true;
   });
 
@@ -179,103 +219,155 @@ export function AddUserScreen({existingUsers, onBack, onCreated, actions = DEFAU
     if (draft !== undefined) void run(draft);
   }, [account, run]);
 
+  // A name the store refused sends the user back to the name; anything else, to the password.
+  const backToForm = (errorCode: string) => {
+    setBeat(['duplicate_username', 'invalid_username', 'invalid_avatar'].includes(errorCode) ? 'name' : 'password');
+    setProgress({kind: 'form'});
+  };
+
+  const header = (
+    <View style={[styles.header, {borderBottomColor: theme.borderSolid}]}>
+      <Text accessibilityRole="header" numberOfLines={1} style={[styles.title, {color: theme.ink}]}>
+        {distro === undefined ? 'Users' : `New ${DISTRO_NAMES[distro]} user`}
+      </Text>
+      {busy ? null : <BrandBackButton onPress={onBack} testID="add-user-back" />}
+    </View>
+  );
+
+  // The form is the same two beats as First Boot, filling the window with no scrolling.
+  if (distro !== undefined && progress.kind === 'form') {
+    return (
+      <ScreenShell keyboardAware testID="add-user-screen">
+        <View style={styles.formHeader}>{header}</View>
+        <AccountBeats
+          beat={beat}
+          distroName={DISTRO_NAMES[distro]}
+          draft={account}
+          onBeatChange={setBeat}
+          onSubmit={submit}
+          submitLabel={`Add ${DISTRO_NAMES[distro]} user`}
+          submitTestID="add-user-create"
+        />
+      </ScreenShell>
+    );
+  }
+
+  if (distro === undefined || progress.kind === 'form') {
+    return (
+      <ScreenShell testID="add-user-screen">
+        <ScrollView contentContainerStyle={styles.content}>
+          {header}
+          <Text style={styles.detail} testID="add-user-none">Every distribution already has its user.</Text>
+        </ScrollView>
+      </ScreenShell>
+    );
+  }
+
+  const name = DISTRO_NAMES[distro];
+  const {draft} = progress;
+  const failed = progress.kind === 'failed';
+  const installStatus: TaskStatus = progress.kind === 'installing' ? 'working'
+    : progress.kind === 'creating' || (failed && progress.stage === 'create') ? 'done'
+    : 'failed';
+  const createStatus: TaskStatus = progress.kind === 'creating' ? 'working'
+    : failed && progress.stage === 'create' ? 'failed'
+    : 'waiting';
+  const fraction = progress.kind === 'creating' || installStatus === 'done' ? CREATE_FRACTION
+    : progress.kind === 'installing' ? installProgress?.fraction ?? 0
+    : lastFractionRef.current;
+  lastFractionRef.current = fraction;
+  const label = progress.kind === 'installing' ? installProgress?.label ?? 'Preparing the Linux files…'
+    : progress.kind === 'creating' ? `Saving ${draft.username}…`
+    : progress.kind === 'failed' && progress.stage === 'install' ? `${name} couldn’t be installed` : `The ${name} user couldn’t be created`;
+  const percent = progress.kind === 'installing' ? installProgress?.percent : undefined;
+
   return (
     <ScreenShell testID="add-user-screen">
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <BrandHeader
-          action={busy ? null : <BrandBackButton onPress={onBack} testID="add-user-back" />}
-          eyebrow="ACCOUNT / USERS"
-          meta={null}
-          title={distro === undefined ? 'Users' : `New ${DISTRO_NAMES[distro]} user`}
-        />
-        {distro === undefined ? (
-          <Text style={styles.detail} testID="add-user-none">Every distribution already has its user.</Text>
-        ) : progress.kind === 'form' ? (
-          <View style={styles.body}>
-            <Text style={styles.detail}>
-              {`Installs ${DISTRO_NAMES[distro]} next to ${existingUsers.map(user => DISTRO_NAMES[user.distro]).join(' and ')}. Nothing you have now changes. Sign in as this user to use it.`}
-            </Text>
-            <AccountForm distroName={DISTRO_NAMES[distro]} draft={account} onSubmit={submit} />
-            <Pressable accessibilityRole="button" onPress={submit} style={[authStyles.button, styles.button]} testID="add-user-create">
-              <Text style={authStyles.buttonText}>{`ADD ${DISTRO_NAMES[distro].toUpperCase()} USER  →`}</Text>
-            </Pressable>
+      <View style={styles.headerPad}>{header}</View>
+      <ScrollView contentContainerStyle={styles.progressContent} keyboardShouldPersistTaps="handled">
+        <View accessibilityLiveRegion="polite" style={styles.body} testID={`add-user-${progress.kind}`}>
+          <View style={styles.identity}>
+            <ProfileAvatar avatar={draft.avatar} size={IDENTITY_SIZE} />
+            <Text numberOfLines={1} style={[styles.identityName, {color: theme.ink}]} testID="add-user-username">{draft.username}</Text>
           </View>
-        ) : (
-          <View accessibilityLiveRegion="polite" style={styles.body} testID={`add-user-${progress.kind}`}>
-            <View style={styles.tasks}>
-              <SetupTask
-                detail={progress.kind === 'installing' ? installDetail ?? 'Preparing the Linux files. This can take a few minutes.' : undefined}
-                label={`Install ${DISTRO_NAMES[distro]}`}
-                status={progress.kind === 'installing' ? 'working'
-                  : progress.kind === 'creating' || (progress.kind === 'failed' && progress.stage === 'create') ? 'done'
-                  : progress.kind === 'failed' ? 'failed' : 'waiting'}
-                testID="add-user-task-install" />
-              <SetupTask
-                detail={progress.kind === 'creating' ? `Saving ${progress.draft.username}…` : undefined}
-                label={`Create ${progress.draft.username}`}
-                status={progress.kind === 'creating' ? 'working'
-                  : progress.kind === 'failed' && progress.stage === 'create' ? 'failed'
-                  : 'waiting'}
-                testID="add-user-task-create" />
-            </View>
-            {progress.kind === 'failed' ? (
-              <>
-                <Text style={styles.failureTitle} testID="add-user-failure-title">
-                  {progress.stage === 'install' ? `${DISTRO_NAMES[distro]} couldn’t be installed` : `The ${DISTRO_NAMES[distro]} user couldn’t be created`}
-                </Text>
-                <Text style={styles.failureMessage} testID="add-user-failure-message">{progress.message}</Text>
-                <Text selectable style={styles.errorCode} testID="add-user-error-code">Error code: {progress.errorCode}</Text>
-                <Pressable accessibilityRole="button" onPress={() => { void (progress.stage === 'install' ? run(progress.draft) : createUser(progress.draft)); }} style={[authStyles.button, styles.button]} testID="add-user-retry">
-                  <Text style={authStyles.buttonText}>TRY AGAIN</Text>
-                </Pressable>
-                <Pressable accessibilityRole="button" onPress={() => setProgress({kind: 'form'})} style={styles.secondary} testID="add-user-edit">
-                  <Text style={styles.secondaryText}>BACK TO THE FORM</Text>
-                </Pressable>
-              </>
-            ) : null}
+          <View
+            accessibilityLabel={failed ? label : `${label}${percent === undefined ? '' : ` ${percent}%`}`}
+            accessibilityRole="progressbar"
+            accessibilityValue={{max: 100, min: 0, now: Math.round(fraction * 100)}}
+            style={[styles.track, {backgroundColor: theme.borderSolid}]}
+            testID="add-user-progress">
+            <View style={[styles.fill, {backgroundColor: failed ? uiColors.warning : theme.accent, width: `${Math.round(fraction * 100)}%`}]} />
           </View>
-        )}
+          <View style={styles.progressRow}>
+            <Text numberOfLines={1} style={[styles.progressLabel, {color: failed ? uiColors.warning : theme.muted}]} testID="add-user-progress-label">{label}</Text>
+            {percent === undefined ? null : <Text style={[styles.progressPercent, {color: theme.ink}]} testID="add-user-progress-percent">{`${percent}%`}</Text>}
+          </View>
+          <View style={styles.tasks}>
+            <SetupTask label={`Install ${name}`} status={installStatus} testID="add-user-task-install" />
+            <SetupTask label={`Create ${draft.username}`} status={createStatus} testID="add-user-task-create" />
+          </View>
+          {failed ? (
+            <>
+              <Text style={styles.failureMessage} testID="add-user-failure-message">{progress.message}</Text>
+              <Text selectable style={styles.errorCode} testID="add-user-error-code">Error code: {progress.errorCode}</Text>
+              <Pressable accessibilityRole="button" onPress={() => { void (progress.stage === 'install' ? run(draft) : createUser(draft)); }} style={[authStyles.button, styles.button]} testID="add-user-retry">
+                <Text style={authStyles.buttonText}>TRY AGAIN</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={() => backToForm(progress.errorCode)} style={styles.secondary} testID="add-user-edit">
+                <Text style={styles.secondaryText}>BACK TO THE FORM</Text>
+              </Pressable>
+            </>
+          ) : (
+            <Text style={[styles.note, {color: theme.subdued}]}>This can take a few minutes.</Text>
+          )}
+        </View>
       </ScrollView>
     </ScreenShell>
   );
 }
 
-function SetupTask({label, detail, status, testID}: Readonly<{label: string; detail?: string; status: TaskStatus; testID: string}>): React.JSX.Element {
+/** One quiet line under the bar: what is done, what is running, what is next. */
+function SetupTask({label, status, testID}: Readonly<{label: string; status: TaskStatus; testID: string}>): React.JSX.Element {
   return (
-    <View accessibilityLabel={`${label}, ${detail ?? status}`} style={styles.task} testID={`${testID}-${status}`}>
+    <View accessibilityLabel={`${label}, ${status}`} style={styles.task} testID={`${testID}-${status}`}>
       <View style={styles.taskIcon}>
         {status === 'working' ? <ActivityIndicator color={uiColors.accent} size="small" />
-          : status === 'done' ? <View style={styles.checkMark}><EntryIcon kind="check" size={14} style={styles.checkIcon} /></View>
+          : status === 'done' ? <EntryIcon kind="check" size={14} tint={uiColors.accent} />
           : <View style={[styles.taskDot, status === 'failed' && styles.taskDotFailed]} />}
       </View>
-      <View style={styles.taskBody}>
-        <Text style={[styles.taskLabel, status === 'waiting' && styles.taskLabelWaiting, status === 'failed' && styles.taskLabelFailed]}>{label}</Text>
-        {detail === undefined ? null : <Text style={styles.taskDetail} testID={`${testID}-detail`}>{detail}</Text>}
-      </View>
+      <Text style={[styles.taskLabel, status === 'waiting' && styles.taskLabelWaiting, status === 'failed' && styles.taskLabelFailed]}>{label}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   content: {paddingBottom: 28, paddingHorizontal: 18},
-  body: {alignSelf: 'center', marginTop: 16, maxWidth: 420, width: '100%'},
+  headerPad: {paddingHorizontal: 18},
+  formHeader: {paddingHorizontal: 18},
+  header: {alignItems: 'center', borderBottomWidth: 1, flexDirection: 'row', minHeight: 60, paddingBottom: 8, paddingTop: 8},
+  title: {flex: 1, fontFamily: UI_FONT_FAMILY, fontSize: 22, fontWeight: '800', letterSpacing: 0.2},
+  progressContent: {flexGrow: 1, justifyContent: 'center', paddingBottom: 28, paddingHorizontal: 22},
+  body: {alignSelf: 'center', maxWidth: 420, width: '100%'},
+  identity: {alignItems: 'center', marginBottom: 34},
+  identityName: {fontFamily: MONO_FONT_FAMILY, fontSize: 18, fontWeight: '700', marginTop: 12},
+  track: {borderRadius: 2, height: 4, overflow: 'hidden'},
+  fill: {borderRadius: 2, height: 4},
+  progressRow: {alignItems: 'baseline', flexDirection: 'row', gap: 10, marginTop: 10},
+  progressLabel: {flex: 1, fontFamily: UI_FONT_FAMILY, fontSize: 13},
+  progressPercent: {fontFamily: MONO_FONT_FAMILY, fontSize: 13, fontWeight: '700'},
   detail: {color: uiColors.muted, fontFamily: UI_FONT_FAMILY, fontSize: 11, lineHeight: 17, marginBottom: 16, marginTop: 16},
   button: {marginTop: 18},
-  tasks: {borderBottomColor: uiColors.borderSoft, borderBottomWidth: 1},
-  task: {alignItems: 'center', borderTopColor: uiColors.borderSoft, borderTopWidth: 1, flexDirection: 'row', gap: 14, minHeight: 52},
-  taskIcon: {alignItems: 'center', justifyContent: 'center', width: 22},
-  taskDot: {borderColor: uiColors.border, borderRadius: 11, borderWidth: 1.5, height: 22, width: 22},
+  tasks: {gap: 10, marginTop: 26},
+  task: {alignItems: 'center', flexDirection: 'row', gap: 12, minHeight: 22},
+  taskIcon: {alignItems: 'center', justifyContent: 'center', width: 18},
+  taskDot: {borderColor: uiColors.border, borderRadius: 7, borderWidth: 1.5, height: 14, width: 14},
   taskDotFailed: {backgroundColor: uiColors.warning, borderColor: uiColors.warning},
-  taskBody: {flex: 1},
-  taskLabel: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 12},
-  taskDetail: {color: uiColors.muted, fontFamily: UI_FONT_FAMILY, fontSize: 10, lineHeight: 15, marginTop: 3},
+  taskLabel: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 13},
   taskLabelWaiting: {color: uiColors.subdued},
   taskLabelFailed: {color: uiColors.warning},
-  failureTitle: {color: uiColors.warning, fontFamily: UI_FONT_FAMILY, fontSize: 13, fontWeight: '800', marginTop: 18},
-  failureMessage: {color: uiColors.muted, fontFamily: UI_FONT_FAMILY, fontSize: 11, lineHeight: 17, marginTop: 6},
+  note: {fontFamily: UI_FONT_FAMILY, fontSize: 12, marginTop: 30, textAlign: 'center'},
+  failureMessage: {color: uiColors.muted, fontFamily: UI_FONT_FAMILY, fontSize: 12, lineHeight: 18, marginTop: 22},
   errorCode: {color: uiColors.subdued, fontFamily: UI_FONT_FAMILY, fontSize: 10, marginTop: 8},
-  checkMark: {alignItems: 'center', backgroundColor: uiColors.accent, borderColor: uiColors.accent, borderRadius: 11, borderWidth: 1.5, height: 22, justifyContent: 'center', width: 22},
-  checkIcon: {marginRight: 0},
   secondary: {alignItems: 'center', borderColor: uiColors.border, borderRadius: 8, borderWidth: 1, justifyContent: 'center', marginTop: 10, minHeight: 46},
   secondaryText: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 10, fontWeight: '800', letterSpacing: 0.5},
 });

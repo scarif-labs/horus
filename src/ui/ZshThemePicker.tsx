@@ -1,54 +1,102 @@
 import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
+import {useTheme} from '../desktop/ThemeContext';
 import type {ZshThemeId} from '../terminal/session/sessionSettings';
-import {TERMINAL_BACKGROUND} from '../terminal/terminalBuffer';
-import {uiColors} from './brand';
 import {EntryIcon} from './EntryIcon';
 import {InteractivePressable as Pressable} from './InteractivePressable';
-import {UI_FONT_FAMILY} from './typography';
+import {MONO_FONT_FAMILY, UI_FONT_FAMILY} from './typography';
 
 /** A run of prompt text in one style, as the terminal would draw it. */
 type Span = readonly [text: string, color?: string, background?: string, bold?: boolean];
 
-const BLUE = '#5c5cff';
-const GREEN = '#00cd00';
-const CYAN = '#00cdcd';
-const RED = '#cd0000';
-const MAGENTA = '#cd00cd';
-const YELLOW = '#cdcd00';
-const WHITE = '#ffffff';
-const BLACK = '#000000';
-const GRAY = '#6c6c6c';
+// Standard ANSI terminal preview palette for miniature shell prompt swatches.
+const ANSI_BLUE = '#5c5cff';
+const ANSI_GREEN = '#00cd00';
+const ANSI_CYAN = '#00cdcd';
+const ANSI_RED = '#cd0000';
+const ANSI_MAGENTA = '#cd00cd';
+const ANSI_YELLOW = '#cdcd00';
+const ANSI_WHITE = '#ffffff';
+const ANSI_BLACK = '#000000';
+const ANSI_GRAY = '#8a8a8a';
 
-const THEMES: readonly Readonly<{id: ZshThemeId; label: string; detail: string; preview: readonly (readonly Span[])[]}>[] = [
+const PROMPT_THEMES: readonly Readonly<{
+  id: ZshThemeId;
+  label: string;
+  detail: string;
+  preview: readonly (readonly Span[])[];
+}>[] = [
   {
     id: 'duellj',
     label: 'duellj',
     detail: 'Default. User, host, path and history number.',
     preview: [
-      [['┌─[', BLUE, undefined, true], ['user', GREEN, undefined, true], ['@', BLUE, undefined, true], ['horus', CYAN], [']', BLUE, undefined, true], [' - '], ['[', BLUE, undefined, true], ['~/project', WHITE, undefined, true], [']', BLUE, undefined, true], [' - '], ['[', BLUE, undefined, true], ['42', YELLOW], [']', BLUE, undefined, true]],
-      [['└─[', BLUE, undefined, true], ['$', MAGENTA, undefined, true], [']', BLUE, undefined, true]],
+      [
+        ['┌─[', ANSI_BLUE, undefined, true],
+        ['user', ANSI_GREEN, undefined, true],
+        ['@', ANSI_BLUE, undefined, true],
+        ['horus', ANSI_CYAN],
+        [']', ANSI_BLUE, undefined, true],
+        [' - '],
+        ['[', ANSI_BLUE, undefined, true],
+        ['~/project', ANSI_WHITE, undefined, true],
+        [']', ANSI_BLUE, undefined, true],
+        [' - '],
+        ['[', ANSI_BLUE, undefined, true],
+        ['42', ANSI_YELLOW],
+        [']', ANSI_BLUE, undefined, true],
+      ],
+      [
+        ['└─[', ANSI_BLUE, undefined, true],
+        ['$', ANSI_MAGENTA, undefined, true],
+        [']', ANSI_BLUE, undefined, true],
+      ],
     ],
   },
   {
     id: 'robbyrussell',
     label: 'robbyrussell',
     detail: 'Oh My Zsh’s default. Folder and git branch.',
-    preview: [[['➜', GREEN, undefined, true], [' '], ['project', CYAN], [' '], ['git:(', BLUE, undefined, true], ['main', RED, undefined, true], [')', BLUE, undefined, true]]],
+    preview: [
+      [
+        ['➜', ANSI_GREEN, undefined, true],
+        [' '],
+        ['project', ANSI_CYAN],
+        [' '],
+        ['git:(', ANSI_BLUE, undefined, true],
+        ['main', ANSI_RED, undefined, true],
+        [')', ANSI_BLUE, undefined, true],
+      ],
+    ],
   },
   {
     id: 'minimal',
     label: 'minimal',
     detail: 'Path, git branch and an arrow.',
-    preview: [[['~/project', BLUE], [' '], ['main', GRAY], [' '], ['❯', MAGENTA]]],
+    preview: [
+      [
+        ['~/project', ANSI_BLUE],
+        [' '],
+        ['main', ANSI_GRAY],
+        [' '],
+        ['❯', ANSI_MAGENTA],
+      ],
+    ],
   },
   {
     id: 'agnoster',
     label: 'agnoster',
     detail: 'Powerline segments, prompt on its own line.',
     preview: [
-      [[' user@horus ', WHITE, BLACK], ['', BLACK, BLUE], [' ~/project ', BLACK, BLUE], ['', BLUE, GREEN], ['  main ', BLACK, GREEN], ['', GREEN]],
-      [['❯', BLUE]],
+      [
+        [' user@horus ', ANSI_WHITE, ANSI_BLACK],
+        ['', ANSI_BLACK, ANSI_BLUE],
+        [' ~/project ', ANSI_BLACK, ANSI_BLUE],
+        ['', ANSI_BLUE, ANSI_GREEN],
+        ['  main ', ANSI_BLACK, ANSI_GREEN],
+        ['', ANSI_GREEN],
+      ],
+      [['❯', ANSI_BLUE]],
     ],
   },
 ];
@@ -59,15 +107,27 @@ type ZshThemePickerProps = Readonly<{
   onSelect: (theme: ZshThemeId) => void;
 }>;
 
-type Theme = (typeof THEMES)[number];
+type PromptTheme = (typeof PROMPT_THEMES)[number];
 
-function ThemePreview({theme}: Readonly<{theme: Theme}>): React.JSX.Element {
+function ThemePreview({promptTheme}: Readonly<{promptTheme: PromptTheme}>): React.JSX.Element {
+  const theme = useTheme();
   return (
-    <View style={styles.preview}>
-      {theme.preview.map((line, lineIndex) => (
+    <View
+      style={[
+        styles.preview,
+        {backgroundColor: theme.terminalBg, borderColor: theme.borderSoft},
+      ]}>
+      {promptTheme.preview.map((line, lineIndex) => (
         <Text key={lineIndex} numberOfLines={1} style={styles.previewLine}>
           {line.map(([text, color, background, bold], spanIndex) => (
-            <Text key={spanIndex} style={[{backgroundColor: background, color: color ?? uiColors.ink}, bold === true && styles.bold]}>{text}</Text>
+            <Text
+              key={spanIndex}
+              style={[
+                {backgroundColor: background, color: color ?? theme.ink},
+                bold === true && styles.bold,
+              ]}>
+              {text}
+            </Text>
           ))}
         </Text>
       ))}
@@ -76,12 +136,17 @@ function ThemePreview({theme}: Readonly<{theme: Theme}>): React.JSX.Element {
 }
 
 /**
- * The current theme and its prompt; tapping it lists every theme, and
- * picking one folds the list away again.
+ * The current shell prompt theme and its preview; tapping it lists every theme,
+ * and picking one folds the list away again.
  */
-export function ZshThemePicker({value, disabled, onSelect}: ZshThemePickerProps): React.JSX.Element {
+export function ZshThemePicker({
+  value,
+  disabled,
+  onSelect,
+}: ZshThemePickerProps): React.JSX.Element {
+  const theme = useTheme();
   const [expanded, setExpanded] = React.useState(false);
-  const current = THEMES.find(theme => theme.id === value) ?? THEMES[0];
+  const current = PROMPT_THEMES.find(item => item.id === value) ?? PROMPT_THEMES[0];
 
   if (!expanded) {
     return (
@@ -96,49 +161,65 @@ export function ZshThemePicker({value, disabled, onSelect}: ZshThemePickerProps)
         testID="settings-zsh-theme-current">
         <View style={styles.rowLine}>
           <View style={styles.copy}>
-            <Text style={styles.label}>{current.label}</Text>
-            <Text style={styles.detail}>{current.detail}</Text>
+            <Text style={[styles.label, {color: theme.ink}]}>{current.label}</Text>
+            <Text style={[styles.detail, {color: theme.muted}]}>{current.detail}</Text>
           </View>
-          <View style={styles.change}>
-            <Text style={styles.changeText}>CHANGE</Text>
-            {/* Drawn, not ▾: the UI font has no glyph and the fallback is tiny. */}
-            <View style={styles.chevron} />
+          <View
+            style={[
+              styles.change,
+              {backgroundColor: theme.accentDim, borderColor: theme.border},
+            ]}>
+            <Text style={[styles.changeText, {color: theme.accent}]}>Change</Text>
+            {/* Drawn, not ▾: keeps crisp rendering across Android fonts. */}
+            <View style={[styles.chevron, {borderColor: theme.accent}]} />
           </View>
         </View>
-        <ThemePreview theme={current} />
+        <ThemePreview promptTheme={current} />
       </Pressable>
     );
   }
 
   return (
-    <View>
-      {THEMES.map((theme, index) => {
-        const selected = value === theme.id;
+    <View accessibilityRole="radiogroup">
+      {PROMPT_THEMES.map((promptTheme, index) => {
+        const selected = value === promptTheme.id;
         return (
           <Pressable
-            key={theme.id}
-            accessibilityLabel={`${theme.label} theme. ${theme.detail}`}
+            key={promptTheme.id}
+            accessibilityLabel={`${promptTheme.label} theme. ${promptTheme.detail}`}
             accessibilityRole="radio"
             accessibilityState={{checked: selected, disabled}}
             disabled={disabled}
             onPress={() => {
               setExpanded(false);
-              onSelect(theme.id);
+              onSelect(promptTheme.id);
             }}
-            style={[styles.row, index > 0 && styles.divider, disabled && styles.disabled]}
-            testID={`settings-zsh-theme-${theme.id}`}>
+            style={[
+              styles.row,
+              index > 0 && {
+                borderTopColor: theme.borderSoft,
+                borderTopWidth: StyleSheet.hairlineWidth,
+              },
+              selected && {backgroundColor: theme.accentSurface},
+              disabled && styles.disabled,
+            ]}
+            testID={`settings-zsh-theme-${promptTheme.id}`}>
             <View style={styles.rowLine}>
               <View style={styles.copy}>
-                <Text style={styles.label}>{theme.label}</Text>
-                <Text style={styles.detail}>{theme.detail}</Text>
+                <Text style={[styles.label, {color: theme.ink}]}>{promptTheme.label}</Text>
+                <Text style={[styles.detail, {color: theme.muted}]}>{promptTheme.detail}</Text>
               </View>
               {selected ? (
-                <View style={styles.check} testID={`settings-zsh-theme-${theme.id}-selected`}>
-                  <EntryIcon kind="check" size={13} style={styles.checkIcon} />
+                <View
+                  style={[styles.check, {backgroundColor: theme.accent}]}
+                  testID={`settings-zsh-theme-${promptTheme.id}-selected`}>
+                  <EntryIcon kind="check" size={12} style={styles.checkIcon} tint={theme.inset} />
                 </View>
-              ) : <View style={styles.unchecked} />}
+              ) : (
+                <View style={[styles.unchecked, {borderColor: theme.subdued}]} />
+              )}
             </View>
-            <ThemePreview theme={theme} />
+            <ThemePreview promptTheme={promptTheme} />
           </Pressable>
         );
       })}
@@ -147,20 +228,58 @@ export function ZshThemePicker({value, disabled, onSelect}: ZshThemePickerProps)
 }
 
 const styles = StyleSheet.create({
-  row: {paddingHorizontal: 14, paddingVertical: 12},
-  divider: {borderTopColor: uiColors.borderSoft, borderTopWidth: 1},
-  disabled: {opacity: 0.55},
+  row: {minHeight: 50, paddingHorizontal: 13, paddingVertical: 10},
+  disabled: {opacity: 0.45},
   rowLine: {alignItems: 'center', flexDirection: 'row'},
   copy: {flex: 1, minWidth: 0},
-  label: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 12, fontWeight: '700'},
-  detail: {color: uiColors.subdued, fontFamily: UI_FONT_FAMILY, fontSize: 9, lineHeight: 13, marginTop: 3},
-  check: {alignItems: 'center', backgroundColor: uiColors.accent, borderRadius: 11, height: 22, justifyContent: 'center', marginLeft: 10, width: 22},
+  label: {fontFamily: MONO_FONT_FAMILY, fontSize: 13, fontWeight: '700'},
+  detail: {fontFamily: UI_FONT_FAMILY, fontSize: 11.5, lineHeight: 16, marginTop: 2},
+  check: {
+    alignItems: 'center',
+    borderRadius: 11,
+    height: 22,
+    justifyContent: 'center',
+    marginLeft: 10,
+    width: 22,
+  },
   checkIcon: {marginRight: 0},
-  change: {alignItems: 'center', borderColor: uiColors.accent, borderRadius: 7, borderWidth: 1, flexDirection: 'row', gap: 8, marginLeft: 10, minHeight: 30, paddingHorizontal: 10},
-  changeText: {color: uiColors.accent, fontFamily: UI_FONT_FAMILY, fontSize: 9, fontWeight: '800', letterSpacing: 0.5},
-  chevron: {borderBottomWidth: 2, borderColor: uiColors.accent, borderRightWidth: 2, height: 7, marginTop: -4, transform: [{rotate: '45deg'}], width: 7},
-  unchecked: {borderColor: uiColors.border, borderRadius: 11, borderWidth: 1, height: 22, marginLeft: 10, width: 22},
-  preview: {backgroundColor: TERMINAL_BACKGROUND, borderColor: uiColors.borderSoft, borderRadius: 6, borderWidth: 1, marginTop: 10, paddingHorizontal: 8, paddingVertical: 6},
-  previewLine: {fontFamily: UI_FONT_FAMILY, fontSize: 10, lineHeight: 15},
+  change: {
+    alignItems: 'center',
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 7,
+    marginLeft: 10,
+    minHeight: 32,
+    paddingHorizontal: 11,
+  },
+  changeText: {
+    fontFamily: UI_FONT_FAMILY,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  chevron: {
+    borderBottomWidth: 1.8,
+    borderRightWidth: 1.8,
+    height: 6,
+    marginTop: -3,
+    transform: [{rotate: '45deg'}],
+    width: 6,
+  },
+  unchecked: {
+    borderRadius: 11,
+    borderWidth: 1.5,
+    height: 22,
+    marginLeft: 10,
+    width: 22,
+  },
+  preview: {
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  previewLine: {fontFamily: MONO_FONT_FAMILY, fontSize: 11, lineHeight: 16},
   bold: {fontWeight: '700'},
 });

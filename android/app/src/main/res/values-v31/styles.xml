@@ -1,7 +1,10 @@
 <resources>
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
-        <item name="android:windowBackground">@drawable/horus_splash_window</item>
+        <!-- API 31+ draws the centered mark via windowSplashScreenAnimatedIcon;
+             using a solid windowBackground avoids a second resized mark popping
+             in after the system splash fades out. -->
+        <item name="android:windowBackground">@color/horus_splash_background</item>
         <item name="android:statusBarColor">@color/horus_splash_background</item>
         <item name="android:navigationBarColor">@color/horus_splash_background</item>
         <item name="android:windowLightStatusBar">false</item>

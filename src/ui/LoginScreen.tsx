@@ -1,11 +1,45 @@
 import React from 'react';
 import {Animated, BackHandler, StyleSheet, Text, TextInput, View} from 'react-native';
+import {useTheme} from '../desktop/ThemeContext';
 import {DISTRO_NAMES, type LinuxDistro, type ProfileUser} from '../profile/profileStore';
 import {AuthScreenLayout, authStyles} from './AuthScreenLayout';
-import {uiColors} from './brand';
 import {InteractivePressable as Pressable} from './InteractivePressable';
 import {ProfileAvatar} from './ProfileAvatar';
 import {UI_FONT_FAMILY} from './typography';
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const CLOCK_REFRESH_MS = 15_000;
+
+function formatLockClock(now: Date): Readonly<{time: string; date: string}> {
+  const hours = String(now.getHours()).padStart(2, '0');
+  const minutes = String(now.getMinutes()).padStart(2, '0');
+  const day = WEEKDAYS[now.getDay()];
+  const month = MONTHS[now.getMonth()];
+  return {
+    time: `${hours}:${minutes}`,
+    date: `${day}, ${month} ${now.getDate()}`,
+  };
+}
+
+function LockClockHeader(): React.JSX.Element {
+  const theme = useTheme();
+  const [clock, setClock] = React.useState(() => formatLockClock(new Date()));
+
+  React.useEffect(() => {
+    const timer = setInterval(() => {
+      setClock(formatLockClock(new Date()));
+    }, CLOCK_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <View style={styles.clockHeader} testID="login-clock">
+      <Text style={[styles.clockTime, {color: theme.ink}]}>{clock.time}</Text>
+      <Text style={[styles.clockDate, {color: theme.muted}]}>{clock.date}</Text>
+    </View>
+  );
+}
 
 export type LoginScreenProps = Readonly<{
   /** Every user, Alpine first; at most one per distribution. */
@@ -18,12 +52,14 @@ export type LoginScreenProps = Readonly<{
 }>;
 
 /**
- * A macOS-style login window. With several users it first shows only their
- * avatars; picking one shows that user alone with a password field, and
- * "Switch user" goes back. A single user goes straight to the password.
- * Signing in also switches new sessions to that user's distribution.
+ * A Windows/macOS-style blurred-wallpaper lock & login screen. With several
+ * users it first shows their avatars; picking one shows that user alone with
+ * a translucent password pill, and "Switch user" goes back. A single user goes
+ * straight to the password. Signing in also switches new sessions to that
+ * user's distribution.
  */
 export function LoginScreen({users, onLogin, error, notice, initialUser}: LoginScreenProps): React.JSX.Element {
+  const theme = useTheme();
   const single = users.length === 1;
   const [picked, setPicked] = React.useState<ProfileUser | undefined>(() => users.find(user => user.distro === initialUser));
   // One user skips the list and the brand entirely, even if users load late.
@@ -85,7 +121,11 @@ export function LoginScreen({users, onLogin, error, notice, initialUser}: LoginS
 
   if (selected === undefined) {
     return (
-      <AuthScreenLayout brandTestID="login" screenTestID="login-screen">
+      <AuthScreenLayout
+        backdrop="blurred"
+        brandTestID="login"
+        header={<LockClockHeader />}
+        screenTestID="login-screen">
         <View accessibilityRole="radiogroup" style={styles.users} testID="login-users">
           {users.map(user => (
             <Pressable
@@ -96,15 +136,15 @@ export function LoginScreen({users, onLogin, error, notice, initialUser}: LoginS
               // Keyboard focus would draw Android's square highlight over the round avatar.
               focusable={false}
               onPress={() => choose(user)}
-              style={styles.user}
+              style={[styles.user, {backgroundColor: theme.surface, borderColor: theme.border}]}
               testID={`login-user-${user.distro}`}>
               <ProfileAvatar avatar={user.avatar} size={76} />
-              <Text numberOfLines={1} style={styles.listName}>{user.username}</Text>
-              <Text style={styles.distro}>{DISTRO_NAMES[user.distro]}</Text>
+              <Text numberOfLines={1} style={[styles.listName, {color: theme.ink}]}>{user.username}</Text>
+              <Text style={[styles.distro, {color: theme.muted}]}>{DISTRO_NAMES[user.distro]}</Text>
             </Pressable>
           ))}
         </View>
-        {notice !== undefined ? <Text style={[authStyles.notice, styles.centered]} testID="login-notice">{notice}</Text> : null}
+        {notice !== undefined ? <Text style={[authStyles.notice, styles.centered, {color: theme.accent}]} testID="login-notice">{notice}</Text> : null}
       </AuthScreenLayout>
     );
   }
@@ -112,12 +152,21 @@ export function LoginScreen({users, onLogin, error, notice, initialUser}: LoginS
   const canSubmit = !saving && password.length > 0;
   // Like the Mac, the chosen user replaces the brand as the focus.
   return (
-    <AuthScreenLayout brandTestID="login" screenTestID="login-screen" showBrand={false}>
+    <AuthScreenLayout
+      backdrop="blurred"
+      brandTestID="login"
+      header={<LockClockHeader />}
+      screenTestID="login-screen"
+      showBrand={false}>
       <View style={styles.chosen}>
-        <ProfileAvatar avatar={selected.avatar} selected size={96} testID={`login-user-${selected.distro}-selected`} />
-        <Text numberOfLines={1} style={styles.name}>{selected.username}</Text>
-        <Text style={[styles.distro, styles.distroChosen]}>{DISTRO_NAMES[selected.distro]}</Text>
-        <Animated.View style={[styles.field, {transform: [{translateX: shake}]}]}>
+        <ProfileAvatar avatar={selected.avatar} size={96} testID={`login-user-${selected.distro}-selected`} />
+        <Text numberOfLines={1} style={[styles.name, {color: theme.ink}]}>{selected.username}</Text>
+        <Text style={[styles.distro, {color: theme.accent}]}>{DISTRO_NAMES[selected.distro]}</Text>
+        <Animated.View
+          style={[
+            styles.field,
+            {backgroundColor: theme.surfaceStrong, borderColor: theme.border, transform: [{translateX: shake}]},
+          ]}>
           <TextInput
             accessibilityLabel={`${selected.username}’s password`}
             autoCapitalize="none"
@@ -126,11 +175,11 @@ export function LoginScreen({users, onLogin, error, notice, initialUser}: LoginS
             onChangeText={setPassword}
             onSubmitEditing={() => { void submit(); }}
             placeholder="Enter Password"
-            placeholderTextColor={uiColors.subdued}
+            placeholderTextColor={theme.subdued}
             ref={passwordRef}
             returnKeyType="go"
             secureTextEntry
-            style={styles.input}
+            style={[styles.input, {color: theme.ink}]}
             testID="login-password"
             value={password} />
           <Pressable
@@ -139,17 +188,22 @@ export function LoginScreen({users, onLogin, error, notice, initialUser}: LoginS
             disabled={saving}
             focusable={false}
             onPress={() => { void submit(); }}
-            style={[styles.go, !canSubmit && styles.goIdle]}
+            style={[
+              styles.go,
+              canSubmit
+                ? {backgroundColor: theme.accent}
+                : [styles.goIdle, {borderColor: theme.borderSolid}],
+            ]}
             testID="login-submit">
-            <Text style={[styles.goText, !canSubmit && styles.goTextIdle]}>{saving ? '…' : '→'}</Text>
+            <Text style={[styles.goText, {color: canSubmit ? theme.background : theme.muted}]}>{saving ? '…' : '→'}</Text>
           </Pressable>
         </Animated.View>
-        {notice !== undefined ? <Text style={[authStyles.notice, styles.centered]} testID="login-notice">{notice}</Text> : null}
-        {validationError !== undefined ? <Text style={[authStyles.error, styles.centered]} testID="login-validation-error">{validationError}</Text> : null}
-        {error !== undefined ? <Text style={[authStyles.error, styles.centered]} testID="login-error">{error}</Text> : null}
+        {notice !== undefined ? <Text style={[authStyles.notice, styles.centered, {color: theme.accent}]} testID="login-notice">{notice}</Text> : null}
+        {validationError !== undefined ? <Text style={[authStyles.error, styles.centered, {color: theme.danger}]} testID="login-validation-error">{validationError}</Text> : null}
+        {error !== undefined ? <Text style={[authStyles.error, styles.centered, {color: theme.danger}]} testID="login-error">{error}</Text> : null}
         {single ? null : (
           <Pressable accessibilityRole="button" disabled={saving} focusable={false} onPress={switchUser} style={styles.back} testID="login-back">
-            <Text style={styles.backText}>‹  Switch user</Text>
+            <Text style={[styles.backText, {color: theme.muted}]}>‹  Switch user</Text>
           </Pressable>
         )}
       </View>
@@ -157,25 +211,26 @@ export function LoginScreen({users, onLogin, error, notice, initialUser}: LoginS
   );
 }
 
-// Hierarchy: in the list the Horus mark (112) leads and avatars (76) follow.
-// Once a user is chosen the brand hides and their avatar (96) leads, then
-// name, then distribution as a caption.
+// Hierarchy: lock clock crowns the screen; in the list the Horus mark (112)
+// leads and avatars (76) follow. Once a user is chosen the brand hides and
+// their avatar (96) leads, then name, then distribution as a caption.
 // Spacing steps in 8s: 8 inside a group, 16 between groups, 24 for actions.
 const styles = StyleSheet.create({
-  users: {flexDirection: 'row', flexWrap: 'wrap', gap: 24, justifyContent: 'center'},
-  user: {alignItems: 'center', borderRadius: 16, maxWidth: 140, padding: 8},
-  listName: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 14, fontWeight: '700', marginTop: 8},
-  distro: {color: uiColors.subdued, fontFamily: UI_FONT_FAMILY, fontSize: 10, letterSpacing: 0.8, marginTop: 2, textTransform: 'uppercase'},
+  clockHeader: {alignItems: 'center', marginBottom: 24},
+  clockTime: {fontFamily: UI_FONT_FAMILY, fontSize: 44, fontWeight: '800', letterSpacing: 2},
+  clockDate: {fontFamily: UI_FONT_FAMILY, fontSize: 12, letterSpacing: 1, marginTop: 4, textTransform: 'uppercase'},
+  users: {flexDirection: 'row', flexWrap: 'wrap', gap: 16, justifyContent: 'center'},
+  user: {alignItems: 'center', borderRadius: 16, borderWidth: 1, maxWidth: 148, minWidth: 124, paddingHorizontal: 14, paddingVertical: 14},
+  listName: {fontFamily: UI_FONT_FAMILY, fontSize: 14, fontWeight: '700', marginTop: 10},
+  distro: {fontFamily: UI_FONT_FAMILY, fontSize: 10, letterSpacing: 0.8, marginTop: 2, textTransform: 'uppercase'},
   chosen: {alignItems: 'center', alignSelf: 'center', maxWidth: 340, width: '100%'},
-  name: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 16, fontWeight: '800', marginTop: 8},
-  distroChosen: {color: uiColors.accent},
-  field: {alignItems: 'center', alignSelf: 'stretch', backgroundColor: uiColors.panelRaised, borderColor: uiColors.borderSoft, borderRadius: 24, borderWidth: 1, flexDirection: 'row', marginTop: 24, minHeight: 48, paddingLeft: 16, paddingRight: 4},
-  input: {color: uiColors.ink, flex: 1, fontFamily: UI_FONT_FAMILY, fontSize: 14, minHeight: 46, padding: 0},
-  go: {alignItems: 'center', backgroundColor: uiColors.accent, borderRadius: 20, height: 40, justifyContent: 'center', width: 40},
-  goIdle: {backgroundColor: 'transparent', borderColor: uiColors.borderSoft, borderWidth: 1},
-  goText: {color: uiColors.background, fontFamily: UI_FONT_FAMILY, fontSize: 18, fontWeight: '900', includeFontPadding: false},
-  goTextIdle: {color: uiColors.muted},
+  name: {fontFamily: UI_FONT_FAMILY, fontSize: 16, fontWeight: '800', marginTop: 8},
+  field: {alignItems: 'center', alignSelf: 'stretch', borderRadius: 24, borderWidth: 1, flexDirection: 'row', marginTop: 24, minHeight: 48, paddingLeft: 16, paddingRight: 4},
+  input: {flex: 1, fontFamily: UI_FONT_FAMILY, fontSize: 14, minHeight: 46, padding: 0},
+  go: {alignItems: 'center', borderRadius: 20, height: 40, justifyContent: 'center', width: 40},
+  goIdle: {backgroundColor: 'transparent', borderWidth: 1},
+  goText: {fontFamily: UI_FONT_FAMILY, fontSize: 18, fontWeight: '900', includeFontPadding: false},
   centered: {alignSelf: 'stretch', marginTop: 8, textAlign: 'center'},
   back: {marginTop: 16, paddingHorizontal: 16, paddingVertical: 8},
-  backText: {color: uiColors.muted, fontFamily: UI_FONT_FAMILY, fontSize: 12, fontWeight: '700'},
+  backText: {fontFamily: UI_FONT_FAMILY, fontSize: 12, fontWeight: '700'},
 });

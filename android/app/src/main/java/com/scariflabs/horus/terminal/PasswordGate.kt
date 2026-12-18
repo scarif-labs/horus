@@ -33,10 +33,17 @@ object PasswordGate {
 
   private var core: ProfileUsersCore? = null
 
-  /** One shared core per process, so its synchronized create and verify serialize every caller. */
+  /**
+   * One shared core per process, so its synchronized create and verify
+   * serialize every caller. Legacy Egyptian avatars are rewritten once when it is
+   * made; a failed write is harmless because reads map them too.
+   */
   @Synchronized
   fun users(context: Context): ProfileUsersCore =
-    core ?: ProfileUsersCore(PreferenceValues(preferences(context))).also { core = it }
+    core ?: ProfileUsersCore(PreferenceValues(preferences(context))).also {
+      runCatching { it.migrateLegacyAvatars() }
+      core = it
+    }
 
   fun isConfigured(context: Context): Boolean = users(context).isConfigured()
 

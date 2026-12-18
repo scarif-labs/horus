@@ -112,10 +112,11 @@ class TerminalCanvasView(context: Context) : View(context) {
 
   private enum class TouchMode { NONE, PENDING, SCROLL, WHEEL, SELECT, HANDLE, ZOOM, JUMP_PILL, IGNORED }
 
-  private val normalTypeface = loadTypeface("fonts/FiraCode.ttf", Typeface.MONOSPACE)
-  private val boldTypeface = loadTypeface("fonts/FiraCode_bold.ttf", normalTypeface, bold = true)
-  private val italicTypeface = Typeface.create(normalTypeface, Typeface.ITALIC)
-  private val boldItalicTypeface = Typeface.create(boldTypeface, Typeface.BOLD_ITALIC)
+  private val typefaces = cachedTypefaces(context)
+  private val normalTypeface = typefaces.normal
+  private val boldTypeface = typefaces.bold
+  private val italicTypeface = typefaces.italic
+  private val boldItalicTypeface = typefaces.boldItalic
   private val runText = StringBuilder()
   private val wrappedLinkCache = NativeTerminalLinks.WrappedLinkCache()
   private val visibleRect = Rect()
@@ -125,7 +126,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     isLinearText = true
   }
   private val backgroundColor = Color.parseColor("#090C0D")
-  private val linkForeground = Color.parseColor("#80EB12")
+  private val linkForeground = Color.parseColor("#E4AE5F")
   private val parsedColorCache = HashMap<String, Int>()
   private var frame: Frame? = null
   private var linksByRow: Map<Int, List<LinkRange>> = emptyMap()
@@ -325,6 +326,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     alternateOffset = 0.0
     lastFrame = null
     lastRequest = null
+    wrappedLinkCache.clear()
     flingDirection = 0
     scroller.forceFinished(true)
     topEdgeEffect.finish()
@@ -442,12 +444,19 @@ class TerminalCanvasView(context: Context) : View(context) {
   override fun onDetachedFromWindow() {
     nativeSubscription?.close()
     nativeSubscription = null
+    nativeEngine = null
+    lastFrame = null
+    wrappedLinkCache.clear()
+    parsedColorCache.clear()
+    velocityTracker?.recycle()
+    velocityTracker = null
     removeCallbacks(longPress)
     removeCallbacks(scrollbarFade)
     removeCallbacks(cursorBlink)
     removeCallbacks(zoomPillFade)
     removeCallbacks(autoScroll)
     dismissMagnifier()
+    magnifier = null
     topEdgeEffect.finish()
     bottomEdgeEffect.finish()
     actionMode?.finish()
@@ -1085,6 +1094,9 @@ class TerminalCanvasView(context: Context) : View(context) {
     velocityTracker?.addMovement(event)
     lastEvent?.recycle()
     lastEvent = MotionEvent.obtain(event)
+    // A second finger means a pinch: claim it before a React Native responder
+    // above us can intercept the stream and cancel the zoom.
+    if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && !selectionActive) claimGesture(event)
     if (event.pointerCount > 1 || zoomActive || touchMode == TouchMode.ZOOM) {
       scaleDetector.onTouchEvent(event)
       if (zoomActive || touchMode == TouchMode.ZOOM) {
@@ -2257,30 +2269,6 @@ class TerminalCanvasView(context: Context) : View(context) {
     invalidate()
   }
 
-  /**
-   * Fira Code lacks the TUI symbols Claude Code and other harnesses draw
-   * (⏵ ⏺ ⏸ ✻ ❯ ...), and Android either has no glyph for them or only a colour
-   * emoji. On API 29+ a bundled Noto Sans Symbols 2 subset sits between Fira
-   * Code and the system fallback so they render as monochrome text glyphs.
-   * Emoji-presentation characters are not in the subset and stay colour emoji.
-   */
-  private fun loadTypeface(assetPath: String, fallback: Typeface, bold: Boolean = false): Typeface = try {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      val primary = android.graphics.fonts.Font.Builder(context.assets, assetPath).build()
-      val symbols = android.graphics.fonts.Font.Builder(context.assets, SYMBOLS_FONT_ASSET)
-        .setWeight(if (bold) 700 else 400)
-        .build()
-      Typeface.CustomFallbackBuilder(android.graphics.fonts.FontFamily.Builder(primary).build())
-        .addCustomFallback(android.graphics.fonts.FontFamily.Builder(symbols).build())
-        .setSystemFallback("monospace")
-        .build()
-    } else {
-      Typeface.createFromAsset(context.assets, assetPath)
-    }
-  } catch (_: Exception) {
-    runCatching { Typeface.createFromAsset(context.assets, assetPath) }.getOrDefault(fallback)
-  }
-
   private fun parseColor(value: String?, fallback: Int): Int {
     if (value == null || value.length != 7 || value[0] != '#' || value.any { it != '#' && it.digitToIntOrNull(16) == null }) return fallback
     if (!parsedColorCache.containsKey(value) && parsedColorCache.size >= 4096) parsedColorCache.clear()
@@ -2323,16 +2311,16 @@ class TerminalCanvasView(context: Context) : View(context) {
     private const val PROGRESS_ERROR_COLOR = 0xFFFF5555.toInt()
     private const val PROGRESS_PAUSE_COLOR = 0xFFFFC800.toInt()
     private const val SEARCH_MATCH_FILL = 0x55FFC800
-    private const val SEARCH_SELECTED_FILL = 0x8080EB12.toInt()
+    private const val SEARCH_SELECTED_FILL = 0x80E4AE5F.toInt()
     private const val ZOOM_PILL_HOLD_MS = 900L
     private const val MIN_FONT_SIZE_DP = 8f
     private const val MAX_FONT_SIZE_DP = 22f
     private const val FONT_MEASURE_SAMPLE = "MMMMMMMMMMMMMMMMMMMM"
     private const val SYMBOLS_FONT_ASSET = "fonts/TerminalSymbols.ttf"
     private const val CURSOR_COLOR = 0x73F2F4F5
-    /** Brand green (#80EB12) at about 35% so the text stays readable. */
-    private const val SELECTION_COLOR = 0x5980EB12
-    private const val HANDLE_COLOR = 0xFF80EB12.toInt()
+    /** Brand gold (#E4AE5F) at about 35% so the text stays readable. */
+    private const val SELECTION_COLOR = 0x59E4AE5F
+    private const val HANDLE_COLOR = 0xFFE4AE5F.toInt()
     private const val SCROLLBAR_COLOR = 0xFFF2F4F5.toInt()
     private const val JUMP_PILL_BG = 0xD914191B.toInt()
     private const val JUMP_PILL_BORDER = 0xFF30383B.toInt()
@@ -2377,5 +2365,59 @@ class TerminalCanvasView(context: Context) : View(context) {
       NativeTerminalEngine.FLAG_DIM or NativeTerminalEngine.FLAG_UNDERLINE or NativeTerminalEngine.FLAG_STRIKETHROUGH
     private const val NATIVE_TEXT_STYLE_FLAGS = NativeTerminalEngine.FLAG_BOLD or NativeTerminalEngine.FLAG_ITALIC or
       NativeTerminalEngine.FLAG_DIM or NativeTerminalEngine.FLAG_STRIKETHROUGH
+
+    private data class TypefaceBundle(
+      val normal: Typeface,
+      val bold: Typeface,
+      val italic: Typeface,
+      val boldItalic: Typeface,
+    )
+
+    @Volatile private var sharedTypefaces: TypefaceBundle? = null
+    private val typefaceLock = Any()
+
+    /**
+     * Loads and caches Fira Code + Noto Sans Symbols 2 once per process so
+     * opening or switching desktop terminal windows does not reload TTF assets.
+     */
+    private fun cachedTypefaces(context: Context): TypefaceBundle {
+      sharedTypefaces?.let { return it }
+      return synchronized(typefaceLock) {
+        sharedTypefaces?.let { return it }
+        val appAssets = context.applicationContext.assets
+        val normal = loadTypefaceFromAssets(appAssets, "fonts/FiraCode.ttf", Typeface.MONOSPACE, bold = false)
+        val bold = loadTypefaceFromAssets(appAssets, "fonts/FiraCode_bold.ttf", normal, bold = true)
+        val bundle = TypefaceBundle(
+          normal = normal,
+          bold = bold,
+          italic = Typeface.create(normal, Typeface.ITALIC),
+          boldItalic = Typeface.create(bold, Typeface.BOLD_ITALIC),
+        )
+        sharedTypefaces = bundle
+        bundle
+      }
+    }
+
+    private fun loadTypefaceFromAssets(
+      assets: android.content.res.AssetManager,
+      assetPath: String,
+      fallback: Typeface,
+      bold: Boolean,
+    ): Typeface = try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val primary = android.graphics.fonts.Font.Builder(assets, assetPath).build()
+        val symbols = android.graphics.fonts.Font.Builder(assets, SYMBOLS_FONT_ASSET)
+          .setWeight(if (bold) 700 else 400)
+          .build()
+        Typeface.CustomFallbackBuilder(android.graphics.fonts.FontFamily.Builder(primary).build())
+          .addCustomFallback(android.graphics.fonts.FontFamily.Builder(symbols).build())
+          .setSystemFallback("monospace")
+          .build()
+      } else {
+        Typeface.createFromAsset(assets, assetPath)
+      }
+    } catch (_: Exception) {
+      runCatching { Typeface.createFromAsset(assets, assetPath) }.getOrDefault(fallback)
+    }
   }
 }

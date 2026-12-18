@@ -1,10 +1,12 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
-import {BackHandler} from 'react-native';
+import {BackHandler, Linking} from 'react-native';
 import {readTerminalRuntimeStatus} from '../src/terminal/runtimeStatus';
-import {listGuestDirectory} from '../src/files/fileExplorer';
+import {copyTextToClipboard, listGuestDirectory} from '../src/files/fileExplorer';
+import {openGithubDeviceLoginUrl} from '../src/projects/githubDeviceLogin';
 import {listGithubRepositories, type GithubRepositoryListResult} from '../src/projects/githubRepositories';
 import {clearStoredGithubAccount, readStoredGithubAccount} from '../src/projects/githubAccountStore';
+import {readGithubRepositoryCache, saveGithubRepositoryCache} from '../src/projects/githubRepositoryCache';
 import {TerminalSessionClient} from '../src/terminal/session/sessionClient';
 import {setRemoteAccessEnabled} from '../src/remote/remoteAccess';
 import {readUserProfile} from '../src/profile/profileStore';
@@ -18,6 +20,7 @@ jest.mock('../src/terminal/runtimeStatus', () => ({
     kind: 'success',
     runtimeState: 'ready',
     prootAvailable: true,
+    appVersion: '2.0.0',
   })),
 }));
 
@@ -26,6 +29,7 @@ jest.mock('../src/remote/remoteAccess', () => ({setRemoteAccessEnabled: jest.fn(
 jest.mock('../src/ui/UserAccountScreen', () => ({UserAccountScreen: () => null}));
 
 jest.mock('../src/files/fileExplorer', () => ({
+  copyTextToClipboard: jest.fn(async () => true),
   listGuestDirectory: jest.fn(async () => ({kind: 'success', entries: [], truncated: false, hiddenInvalidNameCount: 0})),
 }));
 
@@ -53,6 +57,12 @@ jest.mock('../src/projects/githubAccountStore', () => ({
   clearStoredGithubAccount: jest.fn(async () => true),
 }));
 
+jest.mock('../src/projects/githubRepositoryCache', () => ({
+  ...jest.requireActual('../src/projects/githubRepositoryCache'),
+  readGithubRepositoryCache: jest.fn(async () => undefined),
+  saveGithubRepositoryCache: jest.fn(async () => true),
+}));
+
 jest.mock('../src/projects/githubDeviceLogin', () => ({
   GITHUB_AUTH_LOGIN_COMMAND: 'gh auth login',
   openGithubDeviceLoginUrl: jest.fn(async () => undefined),
@@ -70,9 +80,13 @@ jest.mock('../src/profile/sessionTimeout', () => ({
 }));
 
 jest.mock('../src/terminal/TerminalScreen', () => ({
-  TerminalScreen: ({runtimeReady, screenTitle, screenEyebrow, sessionCommand, existingSessionId, toolchain, completionMarker, onCompletion, onCommandFailure, onBack, onHome, stopSessionOnUnmount}: {runtimeReady?: boolean; screenTitle?: string; screenEyebrow?: string; sessionCommand?: string; existingSessionId?: string; toolchain?: string; completionMarker?: string; onCompletion?: () => void; onCommandFailure?: () => void; onBack?: () => void; onHome?: () => void; stopSessionOnUnmount?: boolean}) => require('react').createElement(
+  TerminalScreen: ({runtimeReady, screenTitle, screenEyebrow, sessionCommand, existingSessionId, toolchain, completionMarker, onCompletion, onCommandFailure, onGithubDeviceLogin, onBack, onHome, onSessionStarted, stopSessionOnUnmount}: {runtimeReady?: boolean; screenTitle?: string; screenEyebrow?: string; sessionCommand?: string; existingSessionId?: string; toolchain?: string; completionMarker?: string; onCompletion?: () => void; onCommandFailure?: () => void; onGithubDeviceLogin?: (url: string, code?: string) => Promise<void>; onBack?: () => void; onHome?: () => void; onSessionStarted?: (sessionId: string) => void; stopSessionOnUnmount?: boolean}) => require('react').createElement(
     require('react-native').View,
     {testID: 'debug-terminal', runtimeReady, screenTitle, screenEyebrow, sessionCommand, existingSessionId, toolchain, completionMarker, onBack, onHome, stopSessionOnUnmount},
+    onSessionStarted === undefined ? null : require('react').createElement(
+      require('react-native').Pressable,
+      {testID: 'debug-terminal-session-started', onPress: () => onSessionStarted('s-boot-1')},
+    ),
     onCompletion === undefined ? null : require('react').createElement(
       require('react-native').Pressable,
       {testID: 'debug-terminal-completion', onPress: onCompletion},
@@ -81,49 +95,79 @@ jest.mock('../src/terminal/TerminalScreen', () => ({
       require('react-native').Pressable,
       {testID: 'debug-terminal-command-failure', onPress: onCommandFailure},
     ),
+    onGithubDeviceLogin === undefined ? null : require('react').createElement(
+      require('react-native').Pressable,
+      {testID: 'debug-terminal-github-device-login', onPress: () => { void onGithubDeviceLogin('https://github.com/login/device', 'ABCD-1234'); }},
+    ),
   ),
 }));
 
-jest.mock('../src/ui/MetroHomeScreen', () => ({
-  MetroHomeScreen: ({onOpen, onOpenGithubLogin, onOpenGithubAccount, onResumeSession, githubAccount, onOpenUser}: {onOpenUser?: () => void; onOpen: (target: {title: string; eyebrow: string; toolchain?: 'claude' | 'github'; command?: string; kind?: 'files'}) => void; onOpenGithubLogin: () => void; onOpenGithubAccount?: () => void; onResumeSession?: (session: {sessionId: string; toolchain: string; startedAtMs: number; command?: string}) => void; githubAccount?: {username: string; avatarUrl?: string}}) => require('react').createElement(
+jest.mock('../src/ui/SessionSettingsScreen', () => ({
+  SessionSettingsScreen: ({appVersion, onBack, onSessionLimitChange}: {appVersion?: string; onBack: () => void; onSessionLimitChange?: (limit: number) => void}) => require('react').createElement(
     require('react-native').View,
-    {testID: 'metro-home'},
-    require('react').createElement(require('react-native').Pressable, {testID: 'metro-open-user', onPress: onOpenUser}),
-    require('react').createElement(
-      require('react-native').Text,
-      {testID: 'metro-github-account-state'},
-      githubAccount?.username ?? 'signed-out',
-    ),
-    githubAccount?.avatarUrl === undefined ? null : require('react').createElement(
-      require('react-native').Image,
-      {testID: 'metro-github-avatar', source: {uri: githubAccount.avatarUrl}},
-    ),
-    require('react').createElement(
-      require('react-native').Text,
-      {testID: 'metro-profile'},
-      'HORUS',
-    ),
-    require('react').createElement(
+    {testID: 'session-settings-screen', appVersion},
+    require('react').createElement(require('react-native').Pressable, {testID: 'mock-settings-back', onPress: onBack}),
+    onSessionLimitChange === undefined ? null : require('react').createElement(
       require('react-native').Pressable,
-      {testID: 'metro-open-files', onPress: () => onOpen({title: 'Files', eyebrow: 'WORKSPACE', kind: 'files'})},
-    ),
-    require('react').createElement(
-      require('react-native').Pressable,
-      {testID: 'metro-open-github', onPress: onOpenGithubLogin},
-    ),
-    require('react').createElement(
-      require('react-native').Pressable,
-      {testID: 'metro-open-github-account', onPress: onOpenGithubAccount},
-    ),
-    require('react').createElement(
-      require('react-native').Pressable,
-      {testID: 'metro-open-claude', onPress: () => onOpen({title: 'Claude Code', eyebrow: 'AI WORKBENCH', command: 'claude', toolchain: 'claude'})},
-    ),
-    require('react').createElement(
-      require('react-native').Pressable,
-      {testID: 'metro-resume-codex', onPress: () => onResumeSession?.({sessionId: 's-1-2', toolchain: 'codex', startedAtMs: 0, command: 'cd /workspace/projects/demo && exec codex'})},
+      {testID: 'mock-settings-set-limit-4', onPress: () => onSessionLimitChange(4)},
     ),
   ),
+}));
+
+jest.mock('../src/desktop/DesktopShell', () => ({
+  DesktopShell: ({
+    activeWindowId,
+    maxWindows,
+    windows,
+    onLaunch,
+    onFocusWindow,
+    onOpenGithub,
+    onOpenAccount,
+    githubAccount,
+    children,
+  }: {
+    activeWindowId?: string;
+    maxWindows?: number;
+    windows: readonly {id: string; sessionId?: string}[];
+    onLaunch: (action: 'claude' | 'codex' | 'opencode' | 'shell' | 'files' | 'settings') => void;
+    onFocusWindow: (windowId: string) => void;
+    onOpenGithub: () => void;
+    onOpenAccount: () => void;
+    githubAccount?: {username: string; avatarUrl?: string};
+    children?: React.ReactNode;
+  }) => {
+    const ReactMod = require('react');
+    const RN = require('react-native');
+    if (activeWindowId !== undefined) {
+      return ReactMod.createElement(RN.View, {testID: 'desktop-window-host', maxWindows}, children);
+    }
+    return ReactMod.createElement(
+      RN.View,
+      {testID: 'desktop-home', maxWindows},
+      ReactMod.createElement(RN.Pressable, {testID: 'desktop-open-user', onPress: onOpenAccount}),
+      ReactMod.createElement(
+        RN.Text,
+        {testID: 'desktop-github-account-state'},
+        githubAccount?.username ?? 'signed-out',
+      ),
+      githubAccount?.avatarUrl === undefined ? null : ReactMod.createElement(
+        RN.Image,
+        {testID: 'desktop-github-avatar', source: {uri: githubAccount.avatarUrl}},
+      ),
+      ReactMod.createElement(RN.Text, {testID: 'desktop-profile'}, 'HORUS'),
+      ReactMod.createElement(RN.Pressable, {testID: 'desktop-open-files', onPress: () => onLaunch('files')}),
+      ReactMod.createElement(RN.Pressable, {testID: 'desktop-open-settings', onPress: () => onLaunch('settings')}),
+      ReactMod.createElement(RN.Pressable, {testID: 'desktop-open-github', onPress: onOpenGithub}),
+      ReactMod.createElement(RN.Pressable, {testID: 'desktop-open-claude', onPress: () => onLaunch('claude')}),
+      ...windows.map(win =>
+        ReactMod.createElement(RN.Pressable, {
+          key: win.id,
+          testID: `desktop-window-${win.id}`,
+          onPress: () => onFocusWindow(win.id),
+        }),
+      ),
+    );
+  },
 }));
 
 jest.mock('../src/ui/GithubAccountScreen', () => ({
@@ -148,9 +192,10 @@ jest.mock('../src/ui/LoadingScreen', () => ({
 }));
 
 jest.mock('../src/ui/OnboardingScreen', () => ({
-  OnboardingScreen: () => require('react').createElement(
+  OnboardingScreen: ({actions}: {actions: {done: () => void}}) => require('react').createElement(
     require('react-native').View,
     {testID: 'onboarding-screen'},
+    require('react').createElement(require('react-native').Pressable, {testID: 'onboarding-finish', onPress: actions.done}),
   ),
 }));
 
@@ -162,10 +207,14 @@ jest.mock('../src/ui/LoginScreen', () => ({
 }));
 
 jest.mock('../src/ui/ProjectHubScreen', () => ({
-  ProjectHubScreen: ({toolName, projectError, projects, onConfirmConnected, onCreateProject, onCloneRepo, onOpenProject}: {toolName: string; projectError?: string; onConfirmConnected: () => void; projects: readonly {name: string; path: string; remote?: string}[]; onCreateProject: (name: string) => void; onCloneRepo: (url: string, name: string) => void; onOpenProject: (project: {name: string; path: string; remote?: string}) => void}) => require('react').createElement(
+  ProjectHubScreen: ({toolName, githubError, cloneError, pickerState, projects, onLogin, onConfirmConnected, onCreateProject, onCloneRepo, onOpenProject}: {toolName: string; githubError?: {message: string; authBroken: boolean}; cloneError?: {name: string; source: string; kind: string; windowId?: string; message: string}; pickerState?: {source: string}; onLogin: () => void; onConfirmConnected: () => void; projects: readonly {name: string; path: string; remote?: string}[]; onCreateProject: (name: string) => void; onCloneRepo: (url: string, name: string) => void; onOpenProject: (project: {name: string; path: string; remote?: string}) => void}) => require('react').createElement(
     require('react-native').View,
-    {testID: 'project-hub-screen', projectError},
+    {testID: 'project-hub-screen', githubError, cloneError, pickerState, projects},
     require('react').createElement(require('react-native').Text, {testID: 'project-hub-harness'}, toolName),
+    require('react').createElement(
+      require('react-native').Pressable,
+      {testID: 'project-hub-login', onPress: onLogin},
+    ),
     require('react').createElement(
       require('react-native').Pressable,
       {testID: 'project-hub-confirm-connected', onPress: onConfirmConnected},
@@ -204,6 +253,8 @@ describe('debug navigation', () => {
     jest.mocked(listGuestDirectory).mockReset().mockResolvedValue({kind: 'success', entries: [], truncated: false, hiddenInvalidNameCount: 0});
     jest.mocked(readStoredGithubAccount).mockReset().mockResolvedValue(undefined);
     jest.mocked(clearStoredGithubAccount).mockReset().mockResolvedValue(true);
+    jest.mocked(readGithubRepositoryCache).mockReset().mockResolvedValue(undefined);
+    jest.mocked(saveGithubRepositoryCache).mockReset().mockResolvedValue(true);
     jest.mocked(listGithubRepositories).mockClear();
     jest.mocked(readUserProfile).mockReset().mockResolvedValue(null);
     jest.mocked(setRemoteAccessEnabled).mockReset();
@@ -233,14 +284,63 @@ describe('debug navigation', () => {
       expect(backHandler?.({} as never)).toBe(true);
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
-    expect(renderer.root.findAllByProps({testID: 'metro-home'}).length).toBeGreaterThan(0);
-    expect(renderer.root.findByProps({testID: 'metro-profile'}).props.children).toBe('HORUS');
+    expect(renderer.root.findAllByProps({testID: 'desktop-home'}).length).toBeGreaterThan(0);
+    expect(renderer.root.findByProps({testID: 'desktop-profile'}).props.children).toBe('HORUS');
 
     await ReactTestRenderer.act(async () => {
       renderer.unmount();
       await Promise.resolve();
     });
     expect(removeBackSubscription).toHaveBeenCalled();
+  });
+
+  test('finishing onboarding lands on the desktop home and keeps the open terminal running, minimized', async () => {
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<App />);
+      for (let index = 0; index < 12; index += 1) await Promise.resolve();
+    });
+    // Debug boot opens a bare terminal; its session starts before onboarding covers it.
+    const client = jest.mocked(TerminalSessionClient).mock.results.at(-1)?.value as {listTerminalSessions: jest.Mock; stopAllTerminalSessions: jest.Mock; stopSession: jest.Mock};
+    client.listTerminalSessions.mockResolvedValue({kind: 'success', sessions: [{sessionId: 's-boot-1', toolchain: 'shell', startedAtMs: 0}]});
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findByProps({testID: 'debug-terminal-session-started'}).props.onPress();
+      for (let index = 0; index < 4; index += 1) await Promise.resolve();
+    });
+    const urlHandler = jest.mocked(Linking.addEventListener).mock.calls.filter(([type]) => type === 'url').at(-1)?.[1] as ((event: {url: string}) => void) | undefined;
+    expect(urlHandler).toBeDefined();
+    await ReactTestRenderer.act(async () => {
+      urlHandler?.({url: 'horus://dev/onboarding'});
+      for (let index = 0; index < 4; index += 1) await Promise.resolve();
+    });
+    expect(renderer.root.findAllByProps({testID: 'onboarding-screen'}).length).toBeGreaterThan(0);
+
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findByProps({testID: 'onboarding-finish'}).props.onPress();
+      for (let index = 0; index < 12; index += 1) await Promise.resolve();
+    });
+
+    expect(renderer.root.findAllByProps({testID: 'onboarding-screen'})).toHaveLength(0);
+    expect(renderer.root.findAllByProps({testID: 'debug-terminal'})).toHaveLength(0);
+    expect(renderer.root.findAllByProps({testID: 'desktop-home'}).length).toBeGreaterThan(0);
+    // The terminal stays in the window list and its session keeps running.
+    expect(client.stopSession).not.toHaveBeenCalled();
+    expect(client.stopAllTerminalSessions).not.toHaveBeenCalled();
+    const terminalWindows = renderer.root.findAll(node => typeof node.props.testID === 'string' && node.props.testID.startsWith('desktop-window-win-term-') && typeof node.props.onPress === 'function');
+    expect(terminalWindows).toHaveLength(1);
+
+    await ReactTestRenderer.act(async () => {
+      terminalWindows[0].props.onPress();
+      for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    });
+    const terminal = renderer.root.findByProps({testID: 'debug-terminal'});
+    expect(terminal.props.screenTitle).toBe('Bare terminal');
+    expect(terminal.props.existingSessionId).toBe('s-boot-1');
+
+    await ReactTestRenderer.act(async () => {
+      renderer.unmount();
+      await Promise.resolve();
+    });
   });
 
   // Debug builds never render the login screen; this pins the lock action itself.
@@ -256,7 +356,7 @@ describe('debug navigation', () => {
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-claude'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-claude'}).props.onPress();
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
@@ -283,7 +383,7 @@ describe('debug navigation', () => {
   });
 
   test.each(['success', 'error', 'switch'] as const)('logout and user switch stop sessions with the appropriate SSH opt-in (%s)', async kind => {
-    jest.mocked(readUserProfile).mockResolvedValue({users: [{distro: 'alpine', username: 'horus', avatar: 'falcon'}]});
+    jest.mocked(readUserProfile).mockResolvedValue({users: [{distro: 'alpine', username: 'horus', avatar: 'moth'}]});
     const runtime = await readTerminalRuntimeStatus();
     if (runtime.kind !== 'success') throw new Error('runtime fixture unavailable');
     jest.mocked(readTerminalRuntimeStatus).mockResolvedValueOnce({...runtime, activeDistro: 'alpine'});
@@ -295,7 +395,7 @@ describe('debug navigation', () => {
       for (let index = 0; index < 12; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => { backHandler?.({} as never); });
-    await ReactTestRenderer.act(async () => { renderer.root.findByProps({testID: 'metro-open-user'}).props.onPress(); });
+    await ReactTestRenderer.act(async () => { renderer.root.findByProps({testID: 'desktop-open-user'}).props.onPress(); });
     const client = jest.mocked(TerminalSessionClient).mock.results.at(-1)?.value as {stopAllTerminalSessions: jest.Mock};
     client.stopAllTerminalSessions.mockResolvedValue({kind: 'applied'});
     let result!: Promise<boolean>;
@@ -330,12 +430,17 @@ describe('debug navigation', () => {
       renderer = ReactTestRenderer.create(<App />);
       for (let index = 0; index < 12; index += 1) await Promise.resolve();
     });
-    await ReactTestRenderer.act(async () => {
-      backHandler?.({} as never);
-      for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    const client = jest.mocked(TerminalSessionClient).mock.results.at(-1)?.value as {listTerminalSessions: jest.Mock};
+    client.listTerminalSessions.mockResolvedValue({
+      kind: 'success',
+      sessions: [{sessionId: 's-1-2', toolchain: 'codex', startedAtMs: 0, command: 'cd /workspace/projects/demo && exec codex'}],
     });
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-resume-codex'}).props.onPress();
+      backHandler?.({} as never);
+      for (let index = 0; index < 12; index += 1) await Promise.resolve();
+    });
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findByProps({testID: 'desktop-window-session-s-1-2'}).props.onPress();
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
 
@@ -362,9 +467,9 @@ describe('debug navigation', () => {
       backHandler?.({} as never);
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
-    expect(renderer.root.findAllByProps({testID: 'metro-home'}).length).toBeGreaterThan(0);
+    expect(renderer.root.findAllByProps({testID: 'desktop-home'}).length).toBeGreaterThan(0);
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-files'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-files'}).props.onPress();
       for (let index = 0; index < 4; index += 1) await Promise.resolve();
     });
 
@@ -373,7 +478,7 @@ describe('debug navigation', () => {
       renderer.root.findByProps({testID: 'file-explorer-screen'}).props.onPress();
       await Promise.resolve();
     });
-    expect(renderer.root.findAllByProps({testID: 'metro-home'}).length).toBeGreaterThan(0);
+    expect(renderer.root.findAllByProps({testID: 'desktop-home'}).length).toBeGreaterThan(0);
     await ReactTestRenderer.act(async () => {
       renderer.unmount();
       await Promise.resolve();
@@ -427,7 +532,7 @@ describe('debug navigation', () => {
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-claude'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-claude'}).props.onPress();
       for (let index = 0; index < 12; index += 1) await Promise.resolve();
     });
     // Signed out, opening the chooser does not query GitHub on its own.
@@ -443,7 +548,7 @@ describe('debug navigation', () => {
     });
 
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-github'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-github'}).props.onPress();
       await Promise.resolve();
     });
     const githubLoginTerminal = renderer.root.findByProps({testID: 'debug-terminal'});
@@ -460,8 +565,8 @@ describe('debug navigation', () => {
       for (let index = 0; index < 4; index += 1) await Promise.resolve();
     });
     expect(listGithubRepositories).toHaveBeenCalledTimes(1);
-    expect(renderer.root.findAllByProps({testID: 'metro-home'}).length).toBeGreaterThan(0);
-    expect(renderer.root.findByProps({testID: 'metro-github-account-state'}).props.children).toBe('signed-out');
+    expect(renderer.root.findAllByProps({testID: 'desktop-home'}).length).toBeGreaterThan(0);
+    expect(renderer.root.findByProps({testID: 'desktop-github-account-state'}).props.children).toBe('signed-out');
 
     await ReactTestRenderer.act(async () => {
       finishPreviousRefresh?.({kind: 'error', errorCode: 'command_failed', exitCode: 1});
@@ -478,11 +583,11 @@ describe('debug navigation', () => {
       });
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
-    expect(renderer.root.findByProps({testID: 'metro-github-account-state'}).props.children).toBe('debug');
-    expect(renderer.root.findByProps({testID: 'metro-github-avatar'}).props.source.uri).toBe('https://avatars.githubusercontent.com/u/1');
+    expect(renderer.root.findByProps({testID: 'desktop-github-account-state'}).props.children).toBe('debug');
+    expect(renderer.root.findByProps({testID: 'desktop-github-avatar'}).props.source.uri).toBe('https://avatars.githubusercontent.com/u/1');
 
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-claude'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-claude'}).props.onPress();
       await Promise.resolve();
     });
     expect(renderer.root.findByProps({testID: 'project-hub-harness'}).props.children).toBe('Claude Code');
@@ -516,7 +621,7 @@ describe('debug navigation', () => {
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-claude'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-claude'}).props.onPress();
       for (let index = 0; index < 12; index += 1) await Promise.resolve();
     });
     // Signed out, opening the chooser does not query GitHub on its own.
@@ -531,7 +636,7 @@ describe('debug navigation', () => {
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-github'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-github'}).props.onPress();
       await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
@@ -562,7 +667,7 @@ describe('debug navigation', () => {
     });
 
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-github-account'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-github'}).props.onPress();
       await Promise.resolve();
     });
     expect(renderer.root.findByProps({testID: 'github-account-name'}).props.children).toBe('@octocat');
@@ -587,7 +692,7 @@ describe('debug navigation', () => {
     });
     expect(clearStoredGithubAccount).toHaveBeenCalledTimes(1);
     expect(renderer.root.findAllByProps({testID: 'github-account-screen'})).toHaveLength(0);
-    expect(renderer.root.findAllByProps({testID: 'metro-home'}).length).toBeGreaterThan(0);
+    expect(renderer.root.findAllByProps({testID: 'desktop-home'}).length).toBeGreaterThan(0);
 
     await ReactTestRenderer.act(async () => { renderer.unmount(); await Promise.resolve(); });
   });
@@ -604,7 +709,7 @@ describe('debug navigation', () => {
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-github-account'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-github'}).props.onPress();
       await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
@@ -632,7 +737,7 @@ describe('debug navigation', () => {
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-claude'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-claude'}).props.onPress();
       await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
@@ -675,7 +780,7 @@ describe('debug navigation', () => {
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-claude'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-claude'}).props.onPress();
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
@@ -703,8 +808,14 @@ describe('debug navigation', () => {
       backHandler?.({} as never);
       await Promise.resolve();
     });
-    expect(renderer.root.findByProps({testID: 'project-hub-screen'}).props.projectError).toBe(
-      'Clone did not complete. Review the terminal output before retrying.',
+    expect(renderer.root.findByProps({testID: 'project-hub-screen'}).props.cloneError).toEqual(
+      expect.objectContaining({
+        name: 'hello-world',
+        source: 'https://github.com/octocat/hello-world.git',
+        kind: 'url',
+        windowId: expect.any(String),
+        message: 'Nothing was opened. The terminal shows git’s error.',
+      }),
     );
     await ReactTestRenderer.act(async () => { renderer.unmount(); await Promise.resolve(); });
   });
@@ -729,7 +840,7 @@ describe('debug navigation', () => {
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-claude'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-claude'}).props.onPress();
       for (let index = 0; index < 12; index += 1) await Promise.resolve();
     });
 
@@ -762,14 +873,118 @@ describe('debug navigation', () => {
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-claude'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-claude'}).props.onPress();
       for (let index = 0; index < 20; index += 1) await Promise.resolve();
     });
 
     expect(listGithubRepositories).toHaveBeenCalled();
-    expect(renderer.root.findByProps({testID: 'project-hub-screen'}).props.projectError).toBe(
-      'GitHub did not return account data. Reconnect GitHub, then refresh repositories.',
-    );
+    expect(renderer.root.findByProps({testID: 'project-hub-screen'}).props.githubError).toEqual({
+      message: 'GitHub did not return account data. Reconnect GitHub, then refresh repositories.',
+      authBroken: true,
+    });
+    await ReactTestRenderer.act(async () => { renderer.unmount(); await Promise.resolve(); });
+  });
+
+  const githubRepo = (fullName: string) => ({
+    name: fullName.slice(fullName.indexOf('/') + 1),
+    path: fullName,
+    remote: `https://github.com/${fullName}.git`,
+  });
+  const octocat = {username: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1'};
+
+  async function openProjectsFromDesktop(renderer: ReactTestRenderer.ReactTestRenderer): Promise<void> {
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findByProps({testID: 'desktop-open-claude'}).props.onPress();
+      for (let index = 0; index < 20; index += 1) await Promise.resolve();
+    });
+  }
+
+  test('shows the cached repository list at once, refreshes it behind, and skips a refresh moments later', async () => {
+    jest.mocked(readStoredGithubAccount).mockResolvedValue(octocat);
+    jest.mocked(readGithubRepositoryCache).mockResolvedValue({
+      username: 'octocat',
+      fetchedAtMs: Date.now() - 60 * 60_000,
+      repositories: [githubRepo('octocat/cached')],
+    });
+    let publishProgress: ((progress: {account: typeof octocat; repositories: readonly ReturnType<typeof githubRepo>[]}) => void) | undefined;
+    let finishRefresh: ((result: GithubRepositoryListResult) => void) | undefined;
+    jest.mocked(listGithubRepositories).mockImplementationOnce((_client, _onAccount, onProgress) => new Promise(resolve => {
+      publishProgress = onProgress;
+      finishRefresh = resolve;
+    }));
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<App />);
+      for (let index = 0; index < 12; index += 1) await Promise.resolve();
+    });
+    expect(readGithubRepositoryCache).toHaveBeenCalledWith('octocat');
+    await ReactTestRenderer.act(async () => {
+      backHandler?.({} as never);
+      for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    });
+    await openProjectsFromDesktop(renderer);
+    const hubProjects = () => renderer.root.findByProps({testID: 'project-hub-screen'}).props.projects as readonly {path: string; remote?: string}[];
+    expect(hubProjects().filter(project => project.remote !== undefined).map(project => project.path)).toEqual(['octocat/cached']);
+    expect(listGithubRepositories).toHaveBeenCalledTimes(1);
+
+    // The cached list stays up while pages stream in; it is swapped once, when complete.
+    await ReactTestRenderer.act(async () => {
+      publishProgress?.({account: octocat, repositories: [githubRepo('octocat/new')]});
+      await Promise.resolve();
+    });
+    expect(hubProjects().filter(project => project.remote !== undefined).map(project => project.path)).toEqual(['octocat/cached']);
+    const fresh = [githubRepo('octocat/new'), githubRepo('acme/tool')];
+    await ReactTestRenderer.act(async () => {
+      finishRefresh?.({kind: 'success', account: octocat, repositories: fresh});
+      for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    });
+    expect(hubProjects().filter(project => project.remote !== undefined).map(project => project.path)).toEqual(['octocat/new', 'acme/tool']);
+    expect(saveGithubRepositoryCache).toHaveBeenCalledWith('octocat', fresh, expect.any(Number));
+
+    // Reopening right away reuses the list instead of starting another guest gh session.
+    await ReactTestRenderer.act(async () => {
+      backHandler?.({} as never);
+      for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    });
+    await openProjectsFromDesktop(renderer);
+    expect(listGithubRepositories).toHaveBeenCalledTimes(1);
+    expect(hubProjects().filter(project => project.remote !== undefined)).toHaveLength(2);
+    await ReactTestRenderer.act(async () => { renderer.unmount(); await Promise.resolve(); });
+  });
+
+  test('streams the first pages when no repository list is on screen yet', async () => {
+    jest.mocked(readStoredGithubAccount).mockResolvedValue(octocat);
+    let publishProgress: ((progress: {account: typeof octocat; repositories: readonly ReturnType<typeof githubRepo>[]}) => void) | undefined;
+    let finishRefresh: ((result: GithubRepositoryListResult) => void) | undefined;
+    jest.mocked(listGithubRepositories).mockImplementationOnce((_client, _onAccount, onProgress) => new Promise(resolve => {
+      publishProgress = onProgress;
+      finishRefresh = resolve;
+    }));
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<App />);
+      for (let index = 0; index < 12; index += 1) await Promise.resolve();
+    });
+    await ReactTestRenderer.act(async () => {
+      backHandler?.({} as never);
+      for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    });
+    await openProjectsFromDesktop(renderer);
+    expect(listGithubRepositories).toHaveBeenCalledTimes(1);
+    const githubPaths = () => (renderer.root.findByProps({testID: 'project-hub-screen'}).props.projects as readonly {path: string; remote?: string}[])
+      .filter(project => project.remote !== undefined)
+      .map(project => project.path);
+    expect(githubPaths()).toEqual([]);
+    await ReactTestRenderer.act(async () => {
+      publishProgress?.({account: octocat, repositories: [githubRepo('octocat/first')]});
+      await Promise.resolve();
+    });
+    expect(githubPaths()).toEqual(['octocat/first']);
+    await ReactTestRenderer.act(async () => {
+      finishRefresh?.({kind: 'success', account: octocat, repositories: [githubRepo('octocat/first'), githubRepo('octocat/second')]});
+      for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    });
+    expect(githubPaths()).toEqual(['octocat/first', 'octocat/second']);
     await ReactTestRenderer.act(async () => { renderer.unmount(); await Promise.resolve(); });
   });
 
@@ -784,7 +999,7 @@ describe('debug navigation', () => {
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'metro-open-claude'}).props.onPress();
+      renderer.root.findByProps({testID: 'desktop-open-claude'}).props.onPress();
       for (let index = 0; index < 8; index += 1) await Promise.resolve();
     });
     await ReactTestRenderer.act(async () => {
@@ -801,6 +1016,63 @@ describe('debug navigation', () => {
     expect(terminal.props.sessionCommand).toContain('existing_root');
     expect(terminal.props.sessionCommand).toContain('Using the existing checkout of this repository.');
     expect(terminal.props.sessionCommand).toContain('That workspace folder already exists but is not a checkout of this repository. It was left unchanged.');
+    await ReactTestRenderer.act(async () => { renderer.unmount(); await Promise.resolve(); });
+  });
+
+  test('copies the gh one-time code before opening the browser and returns to the GitHub tab after login', async () => {
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<App />);
+      for (let index = 0; index < 12; index += 1) await Promise.resolve();
+    });
+    await ReactTestRenderer.act(async () => {
+      backHandler?.({} as never);
+      for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    });
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findByProps({testID: 'desktop-open-claude'}).props.onPress();
+      for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    });
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findByProps({testID: 'project-hub-login'}).props.onPress();
+      await Promise.resolve();
+    });
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findByProps({testID: 'debug-terminal-github-device-login'}).props.onPress();
+      for (let index = 0; index < 4; index += 1) await Promise.resolve();
+    });
+    expect(copyTextToClipboard).toHaveBeenCalledWith('ABCD-1234');
+    expect(openGithubDeviceLoginUrl).toHaveBeenCalledWith('https://github.com/login/device');
+
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findByProps({testID: 'debug-terminal-completion'}).props.onPress();
+      for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    });
+    expect(renderer.root.findByProps({testID: 'project-hub-screen'}).props.pickerState.source).toBe('github');
+    await ReactTestRenderer.act(async () => { renderer.unmount(); await Promise.resolve(); });
+  });
+
+  test('passes appVersion to Settings and syncs DesktopShell maxWindows when Apps at once changes', async () => {
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<App />);
+      for (let index = 0; index < 12; index += 1) await Promise.resolve();
+    });
+    await ReactTestRenderer.act(async () => {
+      backHandler?.({} as never);
+      for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    });
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findByProps({testID: 'desktop-open-settings'}).props.onPress();
+      for (let index = 0; index < 6; index += 1) await Promise.resolve();
+    });
+
+    expect(renderer.root.findByProps({testID: 'session-settings-screen'}).props.appVersion).toBe('2.0.0');
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findByProps({testID: 'mock-settings-set-limit-4'}).props.onPress();
+      await Promise.resolve();
+    });
+    expect(renderer.root.findByProps({testID: 'desktop-window-host'}).props.maxWindows).toBe(4);
     await ReactTestRenderer.act(async () => { renderer.unmount(); await Promise.resolve(); });
   });
 });

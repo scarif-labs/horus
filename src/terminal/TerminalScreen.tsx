@@ -17,7 +17,8 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import {UI_FONT_FAMILY} from '../ui/typography';
+import {MONO_FONT_FAMILY, UI_FONT_FAMILY} from '../ui/typography';
+import {useWindowFrameTopOffset} from '../screen/ScreenShell';
 
 import nativeTerminalRuntime, {type Spec} from '../native/NativeTerminalRuntime';
 import {NativeTerminalInput} from '../native/NativeTerminalInput';
@@ -40,14 +41,14 @@ import {
   type TerminalRuntimeStatusView,
 } from './runtimeStatus';
 import type {TerminalToolchainTarget} from '../native/NativeTerminalRuntime';
-import {findGithubDeviceLoginUrl} from '../projects/githubDeviceLogin';
+import {findGithubDeviceCode, findGithubDeviceLoginUrl} from '../projects/githubDeviceLogin';
 import type {TrustedSessionOperation, TrustedSessionSnapshot} from './session/sessionContract';
 import {openTrustedTerminalLink} from './terminalLinks';
 import {BrandMark} from './BrandMark';
 import {toolchainInstallLabel} from './toolchainLabels';
 import {nextRequestId} from './terminalRequestId';
 import {InteractivePressable as Pressable} from '../ui/InteractivePressable';
-import {uiColors} from './palette';
+import {uiColors, type ThemeTokens} from './palette';
 import {InstallProgressOverlay, installStepForStage, lastDownloadProgress, lastInstallStage} from './InstallProgressOverlay';
 import {SessionLimitOverlay} from './SessionLimitOverlay';
 import {readTerminalPaste} from './terminalPaste';
@@ -69,7 +70,7 @@ export type TerminalScreenProps = Readonly<{
   runtime?: TerminalRuntimeBridge | null;
   onBack?: () => void;
   onHome?: () => void;
-  onGithubDeviceLogin?: (url: string) => Promise<void>;
+  onGithubDeviceLogin?: (url: string, code?: string) => Promise<void>;
   screenEyebrow?: string;
   screenTitle?: string;
   sessionCommand?: string;
@@ -77,12 +78,21 @@ export type TerminalScreenProps = Readonly<{
   completionMarker?: string;
   onCompletion?: () => void;
   /** Called when a completion-marker command exits without its success marker. */
-  onCommandFailure?: () => void;
+  onCommandFailure?: (output?: string) => void;
+  /** Called asynchronously with captured screen output when a native-rendered helper command fails. */
+  onCommandFailureOutput?: (output: string) => void;
+  /** Captured output for a finished helper command reopened via "Show output". */
+  frozenOutput?: string;
   existingSessionId?: string;
   /** App bootstrap already verified the rootfs and packaged PRoot. */
   runtimeReady?: boolean;
   stopSessionOnUnmount?: boolean;
   toolchain?: TerminalToolchainTarget;
+  /** When hosted inside a DesktopWindowFrame, skip status-bar top inset and hide the floating back/home pill. */
+  embedded?: boolean;
+  theme?: ThemeTokens;
+  onSessionStarted?: (sessionId: string) => void;
+  readOomSummary?: (sessionId: string) => Promise<string | undefined>;
 }>;
 
 type TerminalViewState = 'idle' | 'starting' | 'running' | 'stopped' | 'error';
@@ -192,31 +202,39 @@ function hasVisibleTerminalContent(frame: TerminalFrame): boolean {
 }
 
 type TerminalHeaderProps = Readonly<{
+  embedded?: boolean;
+  accentColor?: string;
+  borderColor?: string;
   onBack?: () => void;
   onHome?: () => void;
   onOpenSearch?: () => void;
 }>;
 
-const TerminalHeader = React.memo(function TerminalHeaderView({onBack, onHome, onOpenSearch}: TerminalHeaderProps): React.JSX.Element {
+const TerminalHeader = React.memo(function TerminalHeaderView({embedded = false, accentColor, borderColor, onBack, onHome, onOpenSearch}: TerminalHeaderProps): React.JSX.Element | null {
+  if (embedded && onOpenSearch === undefined) return null;
+  const searchStyle = borderColor === undefined ? styles.floatingSearchButton : [styles.floatingSearchButton, {borderColor}];
+  const groupStyle = borderColor === undefined ? styles.floatingGroup : [styles.floatingGroup, {borderColor}];
+  const arrowStyle = accentColor === undefined ? styles.menuArrowText : [styles.menuArrowText, {color: accentColor}];
   return (
     <View pointerEvents="box-none" style={styles.floatingHeader} testID="terminal-floating-header">
       {onOpenSearch !== undefined ? (
-        <Pressable accessibilityLabel="Search terminal scrollback" accessibilityRole="button" onPress={onOpenSearch} style={styles.floatingSearchButton} testID="terminal-search-open">
+        <Pressable accessibilityLabel="Search terminal scrollback" accessibilityRole="button" onPress={onOpenSearch} style={searchStyle} testID="terminal-search-open">
           <Text style={styles.floatingSearchText}>FIND</Text>
         </Pressable>
       ) : null}
-      {(onHome ?? onBack) !== undefined ? (
-        <Pressable accessibilityLabel="Back to home" accessibilityRole="button" onPress={onHome ?? onBack} style={styles.floatingGroup} testID="terminal-home">
+      {embedded ? null : (onHome ?? onBack) !== undefined ? (
+        <Pressable accessibilityLabel="Back to home" accessibilityRole="button" onPress={onHome ?? onBack} style={groupStyle} testID="terminal-home">
           <BrandMark accessible={false} size={28} />
-          <Text style={styles.menuArrowText}>←</Text>
+          <Text style={arrowStyle}>←</Text>
         </Pressable>
-      ) : <View style={styles.floatingGroup}><BrandMark accessible={false} size={28} /><Text style={styles.menuArrowText}>←</Text></View>}
+      ) : <View style={groupStyle}><BrandMark accessible={false} size={28} /><Text style={arrowStyle}>←</Text></View>}
     </View>
   );
 });
 
 
-export function TerminalScreen({client: providedClient, runtime = undefined, onBack, onGithubDeviceLogin, onHome, sessionCommand, completionMarker, onCompletion, onCommandFailure, existingSessionId, runtimeReady = false, sizeWaitMs = SESSION_SIZE_WAIT_MS, stopSessionOnUnmount = true, toolchain = 'shell'}: TerminalScreenProps): React.JSX.Element {
+export function TerminalScreen({client: providedClient, runtime = undefined, onBack, onGithubDeviceLogin, onHome, sessionCommand, completionMarker, onCompletion, onCommandFailure, onCommandFailureOutput, frozenOutput, existingSessionId, runtimeReady = false, sizeWaitMs = SESSION_SIZE_WAIT_MS, stopSessionOnUnmount = true, toolchain = 'shell', embedded = false, theme, onSessionStarted, readOomSummary}: TerminalScreenProps): React.JSX.Element {
+  const mountedFrozenOutput = React.useRef(frozenOutput).current;
   const [viewport, setViewport] = React.useState({width: 0, height: 0});
   const viewportRef = React.useRef(viewport);
   const pendingViewportRef = React.useRef<TerminalViewport | undefined>(undefined);
@@ -263,7 +281,17 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const lastExpandedViewportRef = React.useRef<TerminalViewport | undefined>(undefined);
   const [transcriptPagerOpen, setTranscriptPagerOpen] = React.useState(false);
   useWindowDimensions();
-  const topInset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0;
+  const windowTopOffset = useWindowFrameTopOffset();
+  const topInset = embedded ? 0 : Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0;
+  const keyboardOffset = embedded ? windowTopOffset : topInset;
+  const terminalBg = theme?.terminalBg ?? TERMINAL_BACKGROUND;
+  const accentColor = theme?.accent ?? uiColors.accent;
+  const borderColor = theme?.borderSolid ?? uiColors.border;
+  const onSessionStartedRef = React.useRef(onSessionStarted);
+  onSessionStartedRef.current = onSessionStarted;
+  const readOomSummaryRef = React.useRef(readOomSummary);
+  readOomSummaryRef.current = readOomSummary;
+  const startGenerationRef = React.useRef(0);
   const size = terminalSize(
     viewport.height > 0 ? viewport.height / cellHeight : TERMINAL_SESSION_DEFAULT_ROWS,
     viewport.width > 0 ? viewport.width / cellWidth : TERMINAL_SESSION_DEFAULT_COLUMNS,
@@ -298,6 +326,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const [installDownload, setInstallDownload] = React.useState<string | undefined>(undefined);
   // Set when an app quits on its own, to show why and offer a restart.
   const [appExit, setAppExit] = React.useState<AppExit | undefined>(undefined);
+  const [oomSummary, setOomSummary] = React.useState<string | undefined>(undefined);
   // Set when a first-run install fails, to explain why and offer a retry.
   const [installFailure, setInstallFailure] = React.useState<InstallFailure | undefined>(undefined);
   // The end of the install output, kept for the failure screen: a native
@@ -408,10 +437,10 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     onCompletion?.();
   }, [onCompletion]);
 
-  const deliverCommandFailure = React.useCallback(() => {
+  const deliverCommandFailure = React.useCallback((output?: string) => {
     if (completionMarker === undefined || completionMarkerSeenRef.current || completionDeliveredRef.current) return;
     completionDeliveredRef.current = true;
-    onCommandFailure?.();
+    onCommandFailure?.(output);
   }, [completionMarker, onCommandFailure]);
 
   /**
@@ -451,14 +480,14 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   }, [client]);
 
   /** Forgets the session after a normal exit and reports how it ended. */
-  const handleSessionExited = React.useCallback((signal: string | undefined) => {
+  const handleSessionExited = React.useCallback((signal: string | undefined, capturedOutput?: string) => {
     isAttachedRef.current = false;
     activeSessionRef.current = undefined;
     attachmentRef.current = undefined;
     setState('stopped');
     setError(signal === undefined ? undefined : `exited:${signal}`);
     deliverCompletion();
-    deliverCommandFailure();
+    deliverCommandFailure(capturedOutput);
   }, [deliverCommandFailure, deliverCompletion]);
 
   /**
@@ -476,40 +505,71 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     setTerminalInputSessionId(undefined);
     setNativeHarnessReady(false);
     if (!mountedRef.current) return;
+    const readLocalScreen = (): string | undefined => {
+      const text = displayBufferRef.current?.snapshot().lines
+        // A wrapped row continues the one above (soft wrap), not a new line.
+        .map((line, index) => (index > 0 && line.wrapped ? '' : '\n') + line.text)
+        .join('').split('\n').map(line => line.trimEnd()).join('\n').trim();
+      return text && text.length > 0 ? text : undefined;
+    };
     // A resumed session is assumed installed, so its failed stage counts too.
     if (!installReadyRef.current || installStageRef.current?.endsWith('_failed') === true) {
       activeSessionRef.current = undefined;
       setState('error');
       setError(toolchainInstallError(toolchain));
       showInstallFailure(undefined, exit);
-      deliverCommandFailure();
+      const earlyOutput = nativeHarness
+        ? cleanInstallLog(installLogRef.current)
+        : (readLocalScreen() ?? cleanInstallLog(installLogRef.current));
+      deliverCommandFailure(earlyOutput);
       return;
     }
     // One-off shell commands (clones) report through their completion
     // marker; an interactive shell gets the exit screen like an app, or
     // `exit` would leave the install placeholder behind.
-    if ((toolchain !== 'shell' || completionMarker === undefined) && exit.reason === 'process_exit') {
-      // Read the last screen before the buffer is reused; a native
-      // session's lives in the native engine until taken once.
-      const localScreen = nativeHarness ? undefined : displayBufferRef.current?.snapshot().lines
-        // A wrapped row continues the one above (soft wrap), not a new line.
-        .map((line, index) => (index > 0 && line.wrapped ? '' : '\n') + line.text)
-        .join('').split('\n').map(line => line.trimEnd()).join('\n').trim();
+    const shouldShowAppExit = (toolchain !== 'shell' || completionMarker === undefined) && exit.reason === 'process_exit';
+    const willDeliverFailure =
+      completionMarker !== undefined &&
+      !completionMarkerSeenRef.current &&
+      !completionDeliveredRef.current;
+    const needExitScreen = shouldShowAppExit || willDeliverFailure;
+    // Read the last screen before the buffer is reused; a native
+    // session's lives in the native engine until taken once.
+    const localScreen = !needExitScreen || nativeHarness ? undefined : readLocalScreen();
+    const screenPromise = !needExitScreen
+      ? undefined
+      : nativeHarness && nativeTerminalRuntime !== null
+        ? nativeTerminalRuntime.takeExitScreen(exit.sessionId).catch(() => null)
+        : Promise.resolve(localScreen);
+    if (shouldShowAppExit && screenPromise !== undefined) {
       const exitInfo: AppExit = {
         ...(exit.exitCode !== undefined ? {exitCode: exit.exitCode} : {}),
         ...(exit.signal !== undefined ? {signal: exit.signal} : {}),
       };
-      const screen = nativeHarness && nativeTerminalRuntime !== null
-        ? nativeTerminalRuntime.takeExitScreen(exit.sessionId).catch(() => null)
-        : Promise.resolve(localScreen);
-      void screen.then(output => {
+      void screenPromise.then(output => {
         if (!mountedRef.current) return;
         Keyboard.dismiss();
         setAppExit(output ? {...exitInfo, output} : exitInfo);
       });
+      const abnormalExit = exit.signal !== undefined || (exit.exitCode !== undefined && exit.exitCode !== 0);
+      const readOom = readOomSummaryRef.current;
+      if (abnormalExit && readOom !== undefined) {
+        const generation = startGenerationRef.current;
+        void readOom(exit.sessionId)
+          .then(summary => {
+            if (!mountedRef.current || startGenerationRef.current !== generation) return;
+            setOomSummary(summary);
+          })
+          .catch(() => undefined);
+      }
     }
-    handleSessionExited(exit.signal);
-  }, [client, completionMarker, deliverCommandFailure, handleSessionExited, nativeHarness, showInstallFailure, toolchain]);
+    if (willDeliverFailure && nativeHarness && screenPromise !== undefined) {
+      void screenPromise.then(output => {
+        if (output) onCommandFailureOutput?.(output);
+      });
+    }
+    handleSessionExited(exit.signal, localScreen || undefined);
+  }, [client, completionMarker, deliverCommandFailure, handleSessionExited, nativeHarness, onCommandFailureOutput, showInstallFailure, toolchain]);
 
   const openTerminalLink = React.useCallback((url: string) => {
     void openTrustedTerminalLink(url).catch(() => {
@@ -736,18 +796,23 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
             if (hasToolchainReadyMarker(appendToOutputTail(installOutputTailRef, outputText, 512))) {
               readyMarkerSeenRef.current = true;
               installReadyRef.current = true;
+              installLogRef.current = '';
               if (nativeHarness) setNativeHarnessReady(true);
             }
           }
           if (scanGithubLogin) {
-            const githubLoginUrl = findGithubDeviceLoginUrl(appendToOutputTail(githubLoginOutputTailRef, outputText, 512));
+            const tail = appendToOutputTail(githubLoginOutputTailRef, outputText, 512);
+            const githubLoginUrl = findGithubDeviceLoginUrl(tail);
             if (
               githubLoginUrl !== undefined &&
               !openedGithubLoginUrlsRef.current.has(githubLoginUrl)
             ) {
+              const deviceCode = findGithubDeviceCode(tail);
               openedGithubLoginUrlsRef.current.add(githubLoginUrl);
               void (async () => {
-                await onGithubDeviceLogin(githubLoginUrl);
+                await (deviceCode !== undefined
+                  ? onGithubDeviceLogin(githubLoginUrl, deviceCode)
+                  : onGithubDeviceLogin(githubLoginUrl));
                 if (!mountedRef.current || activeSessionRef.current !== sessionId) return;
                 const confirmed = await client.writeSessionInput(
                   nextRequestId('github-browser-confirm'),
@@ -806,6 +871,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
       }
       if (mountedRef.current && activeSessionRef.current === sessionId) {
         setState('running');
+        onSessionStartedRef.current?.(sessionId);
         if (appStateRef.current === 'background' || appStateRef.current === 'inactive') {
           disposeAttachment();
         }
@@ -827,9 +893,11 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const start = React.useCallback(async (fresh = false) => {
     if (activeSessionRef.current !== undefined || startingRef.current) return;
     startingRef.current = true;
+    startGenerationRef.current += 1;
     setState('starting');
     setError(undefined);
     setAppExit(undefined);
+    setOomSummary(undefined);
     setInstallFailure(undefined);
     installLogRef.current = '';
     setOutputHistoryGap(false);
@@ -910,8 +978,12 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   }, [existingSessionId, readRuntimeStatus, runtime, runtimeReady, setRuntimeFailure, startPtySession]);
 
   React.useEffect(() => {
+    if (mountedFrozenOutput !== undefined) {
+      setState('stopped');
+      return;
+    }
     void start();
-  }, [start]);
+  }, [mountedFrozenOutput, start]);
 
   React.useEffect(() => {
     if (state !== 'running' || !inputLayoutReadyRef.current) return;
@@ -1301,17 +1373,20 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   return (
     <>
       <StatusBar barStyle="light-content" />
-      <View style={[styles.safeArea, {paddingTop: topInset}]} testID="terminal-screen">
-        <KeyboardAvoidingView behavior="padding" collapsable={false} importantForAccessibility={copyTextOpen ? 'no-hide-descendants' : 'auto'} keyboardVerticalOffset={0} style={styles.keyboardRoot}>
+      <View style={[styles.safeArea, {backgroundColor: terminalBg, paddingTop: topInset}]} testID="terminal-screen">
+        <KeyboardAvoidingView behavior="padding" collapsable={false} importantForAccessibility={copyTextOpen ? 'no-hide-descendants' : 'auto'} keyboardVerticalOffset={keyboardOffset} style={styles.keyboardRoot}>
           {searchOpen ? null : (
             <TerminalHeader
+              accentColor={theme?.accent}
+              borderColor={theme?.borderSolid}
+              embedded={embedded}
               onBack={onBack}
               onHome={onHome}
               onOpenSearch={nativeSessionId !== undefined && running ? openSearch : undefined}
             />
           )}
           {searchOpen ? (
-            <View style={styles.searchBar} testID="terminal-search-bar">
+            <View style={[styles.searchBar, {borderColor}]} testID="terminal-search-bar">
               <TextInput
                 autoCapitalize="none"
                 autoComplete="off"
@@ -1322,13 +1397,13 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
                 placeholder="Find in scrollback…"
                 placeholderTextColor={uiColors.muted}
                 returnKeyType="search"
-                selectionColor={uiColors.accent}
+                selectionColor={accentColor}
                 style={styles.searchInput}
                 testID="terminal-search-input"
                 value={searchQuery}
               />
               {searchQuery.length > 0 ? (
-                <Text style={styles.searchCount} testID="terminal-search-count">
+                <Text style={[styles.searchCount, {color: accentColor}]} testID="terminal-search-count">
                   {searchState.total > 0 ? `${searchState.index + 1}/${searchState.total}` : '0/0'}
                 </Text>
               ) : null}
@@ -1361,36 +1436,53 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
             </View>
           ) : null}
 
-          <View style={styles.output}>
-            <TerminalGrid
-              frame={frame}
-              nativeSessionId={nativeSessionId}
-              nativeRows={nativeSessionId !== undefined ? size.rows : (requestedSizeRef.current?.rows ?? size.rows)}
-              nativeColumns={nativeSessionId !== undefined ? size.columns : requestedSizeRef.current?.columns ?? size.columns}
-              cellWidth={cellWidth}
-              cellHeight={cellHeight}
-              fontSize={fontSize}
-              running={running}
-              onNativeScreenChange={setNativeScreen}
-              onFontScale={handleFontScale}
-              searchQuery={searchOpen ? searchQuery : ''}
-              searchStepRequest={searchStepRequest}
-              onSearchState={setSearchState}
-              onCellWidth={measureCellWidth}
-              onLinkPress={openTerminalLink}
-              onSwipe={handleOutputSwipe}
-              onMouseWheel={handleOutputMouseWheel}
-              onScrollStateChange={handleOutputScrollStateChange}
-              placeholder={`${toolchainInstallLabel(toolchain)} install starting…`}
-              onLayout={handleOutputLayout}
-            />
+          <View style={[styles.output, {backgroundColor: terminalBg}]}>
+            {mountedFrozenOutput !== undefined ? (
+              <ScrollView
+                contentContainerStyle={styles.copyTextContent}
+                keyboardShouldPersistTaps="handled"
+                style={styles.copyTextScroll}
+                testID="terminal-frozen-scroll">
+                <Text
+                  selectable
+                  selectionColor={accentColor}
+                  style={[styles.copyTextBody, {color: theme?.ink ?? uiColors.ink}]}
+                  testID="terminal-frozen-output">
+                  {mountedFrozenOutput}
+                </Text>
+              </ScrollView>
+            ) : (
+              <TerminalGrid
+                frame={frame}
+                nativeSessionId={nativeSessionId}
+                nativeRows={nativeSessionId !== undefined ? size.rows : (requestedSizeRef.current?.rows ?? size.rows)}
+                nativeColumns={nativeSessionId !== undefined ? size.columns : requestedSizeRef.current?.columns ?? size.columns}
+                cellWidth={cellWidth}
+                cellHeight={cellHeight}
+                fontSize={fontSize}
+                running={running}
+                onNativeScreenChange={setNativeScreen}
+                onFontScale={handleFontScale}
+                searchQuery={searchOpen ? searchQuery : ''}
+                searchStepRequest={searchStepRequest}
+                onSearchState={setSearchState}
+                onCellWidth={measureCellWidth}
+                onLinkPress={openTerminalLink}
+                onSwipe={handleOutputSwipe}
+                onMouseWheel={handleOutputMouseWheel}
+                onScrollStateChange={handleOutputScrollStateChange}
+                placeholder={`${toolchainInstallLabel(toolchain)} install starting…`}
+                onLayout={handleOutputLayout}
+              />
+            )}
             {showInstallProgress && installStage !== undefined ? (
               <InstallProgressOverlay
                 download={installDownload}
                 step={Math.max(installStepForStage(installStage, toolchain), readyMarkerSeenRef.current ? 3 : 0)}
+                theme={theme}
                 toolchain={toolchain}
               />
-            ) : showStartup ? <InstallProgressOverlay toolchain={toolchain} /> : null}
+            ) : showStartup ? <InstallProgressOverlay theme={theme} toolchain={toolchain} /> : null}
             {installActive ? (
               // One toggle in one spot, drawn above both the progress screen
               // and the log; elevation keeps it over the native canvas.
@@ -1399,7 +1491,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
                   accessibilityLabel={installLogVisible ? 'Show install progress' : 'Show install log'}
                   accessibilityRole="button"
                   onPress={() => setInstallLogVisible(visible => !visible)}
-                  style={styles.logToggle}
+                  style={[styles.logToggle, {borderColor}]}
                   testID="terminal-install-log-toggle">
                   <Text style={styles.logToggleText}>{installLogVisible ? 'SHOW PROGRESS' : 'SHOW LOG'}</Text>
                 </Pressable>
@@ -1411,6 +1503,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
                 onBack={onHome ?? onBack}
                 onReport={reportAppExit}
                 onRestart={restartApp}
+                oomSummary={oomSummary}
                 toolchain={toolchain}
               />
             ) : null}
@@ -1490,8 +1583,8 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
             </Text>
           ) : null}
           {error !== undefined && !sessionLimitReached && !installFailureVisible ? <Text style={styles.error} testID="terminal-error">{error}</Text> : null}
-          {/* The limit, exit, and install-failure screens cover the terminal; nothing to type into. */}
-          {sessionLimitReached || appExitVisible || installFailureVisible ? null : <TerminalControls
+          {/* The limit, exit, frozen-output, and install-failure screens cover the terminal; nothing to type into. */}
+          {mountedFrozenOutput !== undefined || sessionLimitReached || appExitVisible || installFailureVisible ? null : <TerminalControls
             altActive={altActive}
             ctrlActive={ctrlActive}
             altLocked={altLocked}
@@ -1514,11 +1607,11 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
           />}
         </KeyboardAvoidingView>
         {copyTextOpen ? (
-          <View accessibilityViewIsModal style={[styles.copyTextOverlay, {top: topInset}]} testID="terminal-copy-text-screen">
-            <View style={styles.copyTextHeader}>
+          <View accessibilityViewIsModal style={[styles.copyTextOverlay, {backgroundColor: terminalBg, top: topInset}]} testID="terminal-copy-text-screen">
+            <View style={[styles.copyTextHeader, {borderBottomColor: borderColor}]}>
               <Text style={styles.copyTextTitle}>TERMINAL TEXT</Text>
-              <Pressable accessibilityLabel="Back to terminal" accessibilityRole="button" onPress={closeCopyText} style={styles.copyTextBack} testID="terminal-copy-text-back">
-                <Text style={styles.copyTextBackLabel}>BACK</Text>
+              <Pressable accessibilityLabel="Back to terminal" accessibilityRole="button" onPress={closeCopyText} style={[styles.copyTextBack, {borderColor}]} testID="terminal-copy-text-back">
+                <Text style={[styles.copyTextBackLabel, {color: accentColor}]}>BACK</Text>
               </Pressable>
             </View>
             {copyTextUnavailable ? <Text style={styles.copyTextNotice}>Terminal text is no longer available.</Text> : null}
@@ -1526,7 +1619,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
             {copyTextSnapshot === undefined && !copyTextUnavailable ? <Text style={styles.copyTextNotice}>Preparing terminal text…</Text> : null}
             {copyTextSnapshot?.text ? (
               <ScrollView contentContainerStyle={styles.copyTextContent} keyboardShouldPersistTaps="handled" style={styles.copyTextScroll} testID="terminal-copy-text-scroll">
-                <Text selectable selectionColor={uiColors.accent} style={styles.copyTextBody} testID="terminal-copy-text-content">{copyTextSnapshot.text}</Text>
+                <Text selectable selectionColor={accentColor} style={styles.copyTextBody} testID="terminal-copy-text-content">{copyTextSnapshot.text}</Text>
               </ScrollView>
             ) : copyTextSnapshot !== undefined && !copyTextUnavailable ? <Text style={styles.copyTextNotice}>The terminal is empty.</Text> : null}
           </View>
@@ -1565,7 +1658,7 @@ const styles = StyleSheet.create({
   copyTextBackLabel: {color: uiColors.accent, fontFamily: UI_FONT_FAMILY, fontSize: 10, fontWeight: '800', letterSpacing: 0.6},
   copyTextScroll: {flex: 1},
   copyTextContent: {padding: 14},
-  copyTextBody: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 12, lineHeight: 19},
+  copyTextBody: {color: uiColors.ink, fontFamily: MONO_FONT_FAMILY, fontSize: 12, lineHeight: 19},
   copyTextNotice: {color: uiColors.muted, fontFamily: UI_FONT_FAMILY, fontSize: 11, lineHeight: 17, paddingHorizontal: 14, paddingTop: 12},
 });
 

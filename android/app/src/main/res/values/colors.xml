@@ -1,5 +1,8 @@
 <resources>
-    <color name="horus_splash_background">#090C0D</color>
-    <color name="horus_icon_gradient_center">#17231A</color>
-    <color name="horus_icon_gradient_edge">#080C0A</color>
+    <color name="horus_splash_background">#050506</color>
+    <color name="horus_icon_gradient_center">#020303</color>
+    <color name="horus_icon_gradient_edge">#000000</color>
+    <color name="horus_icon_emerald_glow">#662CE68A</color>
+    <color name="horus_icon_emerald_glow_mid">#2E16A860</color>
+    <color name="horus_icon_emerald_glow_end">#0016A860</color>
 </resources>

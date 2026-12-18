@@ -80,7 +80,13 @@ export const TERMINAL_SESSION_STOP_REASONS = [
 export type TerminalSessionStopReason =
   (typeof TERMINAL_SESSION_STOP_REASONS)[number];
 
-export type ActiveTerminalSession = Readonly<TerminalSessionSummary>;
+export type TerminalSessionTurnState = 'working' | 'idle';
+
+export type ActiveTerminalSession = Readonly<
+  TerminalSessionSummary & {
+    turnState?: TerminalSessionTurnState;
+  }
+>;
 export type TrustedSessionList = Readonly<
   | {kind: 'success'; sessions: readonly ActiveTerminalSession[]}
   | {kind: 'error'; errorCode: TerminalSessionOperationErrorCode}
@@ -198,47 +204,77 @@ export function isValidTerminalSessionColumns(value: unknown): value is number {
   );
 }
 
+const BASE64_ALPHABET =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+const BASE64_LOOKUP = (() => {
+  const table = new Int8Array(128);
+  table.fill(-1);
+  for (let index = 0; index < BASE64_ALPHABET.length; index += 1) {
+    table[BASE64_ALPHABET.charCodeAt(index)] = index;
+  }
+  return table;
+})();
+
+/** Zero-allocation strict canonical base64 check matching [decodeBase64]. */
+function isValidCanonicalBase64Payload(text: string, maxBytes: number): boolean {
+  if (typeof text !== 'string' || text.length === 0 || (text.length & 3) !== 0) return false;
+  if (!CANONICAL_BASE64_PATTERN.test(text)) return false;
+  let padding = 0;
+  if (text.charCodeAt(text.length - 1) === 61) padding += 1;
+  if (text.charCodeAt(text.length - 2) === 61) padding += 1;
+  const unpaddedLength = text.length - padding;
+  if (unpaddedLength === 0) return false;
+  const expectedLength = (text.length >> 2) * 3 - padding;
+  if (expectedLength <= 0 || expectedLength > maxBytes) return false;
+  if (padding > 0) {
+    const finalCode = text.charCodeAt(unpaddedLength - 1);
+    const finalDigit = finalCode < 128 ? BASE64_LOOKUP[finalCode] : -1;
+    const unusedBits = padding === 2 ? 4 : 2;
+    if (finalDigit < 0 || (finalDigit & ((1 << unusedBits) - 1)) !== 0) return false;
+  }
+  return true;
+}
+
 /** Strict canonical base64 (padded, no whitespace); null when malformed. */
 export function decodeBase64(text: string): Uint8Array | null {
-  if (typeof text !== 'string' || text.length === 0 || text.length % 4 !== 0) {
+  if (typeof text !== 'string' || text.length === 0 || (text.length & 3) !== 0) {
     return null;
   }
-  const unpaddedLength = text.replace(/[=]+$/, '').length;
-  const padding = text.length - unpaddedLength;
-  if (padding > 2) return null;
+  let padding = 0;
+  if (text.charCodeAt(text.length - 1) === 61) padding += 1;
+  if (text.charCodeAt(text.length - 2) === 61) padding += 1;
+  const unpaddedLength = text.length - padding;
+  if (unpaddedLength === 0) return null;
+  const expectedLength = (text.length >> 2) * 3 - padding;
+  const bytes = new Uint8Array(expectedLength);
   let carry = 0;
   let bits = 0;
-  const bytes: number[] = [];
-  let seenPadding = false;
-  for (let index = 0; index < text.length; index++) {
-    const character = text[index];
-    if (character === '=') {
-      seenPadding = true;
-      continue;
-    }
-    if (seenPadding) return null; // data after padding
-    const digit = BASE64_ALPHABET.indexOf(character);
+  let out = 0;
+  for (let index = 0; index < unpaddedLength; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code >= 128) return null;
+    const digit = BASE64_LOOKUP[code];
     if (digit < 0) return null;
     carry = (carry << 6) | digit;
     bits += 6;
     if (bits >= 8) {
       bits -= 8;
-      bytes.push((carry >> bits) & 0xff);
+      bytes[out++] = (carry >> bits) & 0xff;
     }
   }
   // Canonical base64 requires unused bits in the final sextet to be zero.
   // Without this check strings such as `AB==` decode to a byte while carrying
   // a second, non-canonical representation of the same value.
   if (padding > 0) {
-    const finalDigit = BASE64_ALPHABET.indexOf(text[unpaddedLength - 1]);
+    const finalCode = text.charCodeAt(unpaddedLength - 1);
+    const finalDigit = finalCode < 128 ? BASE64_LOOKUP[finalCode] : -1;
     const unusedBits = padding === 2 ? 4 : 2;
     if (finalDigit < 0 || (finalDigit & ((1 << unusedBits) - 1)) !== 0) {
       return null;
     }
   }
-  // The trailing partial group must carry exactly the padding-implied bytes.
-  const expectedLength = (text.length / 4) * 3 - padding;
-  return bytes.length === expectedLength ? new Uint8Array(bytes) : null;
+  return out === expectedLength ? bytes : null;
 }
 
 export function encodeBase64(bytes: Uint8Array): string {
@@ -255,9 +291,6 @@ export function encodeBase64(bytes: Uint8Array): string {
   }
   return out;
 }
-
-const BASE64_ALPHABET =
-  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 export function buildStartSessionRequest(
   requestId: string,
@@ -486,12 +519,13 @@ export function isListTerminalSessionsResponse(
   }
   const seenIds = new Set<string>();
   return value.sessions.every(session => {
-    if (!isRecord(session) || !hasOnlyKeys(session, ['sessionId', 'toolchain', 'startedAtMs', 'command'])) return false;
+    if (!isRecord(session) || !hasOnlyKeys(session, ['sessionId', 'toolchain', 'startedAtMs', 'command', 'turnState'])) return false;
     if (!isValidTerminalSessionId(session.sessionId) || seenIds.has(session.sessionId)) return false;
     if (typeof session.toolchain !== 'string' || !TERMINAL_TOOLCHAIN_TARGETS.includes(session.toolchain as TerminalToolchainTarget)) return false;
     if (!isSafeIntegerInRange(session.startedAtMs, 0, Number.MAX_SAFE_INTEGER)) return false;
     if (session.command !== undefined &&
       (typeof session.command !== 'string' || session.command.length === 0 || session.command.length > TERMINAL_SESSION_MAX_COMMAND_LENGTH)) return false;
+    if (session.turnState !== undefined && session.turnState !== 'working' && session.turnState !== 'idle') return false;
     seenIds.add(session.sessionId);
     return true;
   });
@@ -613,14 +647,8 @@ export function isTerminalSessionOutputEvent(
     isValidTerminalSessionId(value.sessionId) &&
     isSafeIntegerInRange(value.seq, 1, Number.MAX_SAFE_INTEGER) &&
     typeof value.base64 === 'string' &&
-    value.base64.length > 0 &&
     value.base64.length <= TERMINAL_SESSION_MAX_OUTPUT_BASE64_CHARS &&
-    value.base64.length % 4 === 0 &&
-    CANONICAL_BASE64_PATTERN.test(value.base64) &&
-    (() => {
-      const bytes = decodeBase64(value.base64);
-      return bytes !== null && bytes.length > 0 && bytes.length <= 8 * 1024;
-    })()
+    isValidCanonicalBase64Payload(value.base64, TERMINAL_SESSION_MAX_OUTPUT_BYTES)
   );
 }
 

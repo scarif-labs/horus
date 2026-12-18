@@ -66,7 +66,7 @@ describe('MetroHomeScreen', () => {
           accountIntro={{onOpen, onDismiss}}
           onOpen={() => undefined}
           onOpenGithubLogin={() => undefined}
-          user={{distro: 'alpine', username: 'horus', avatar: 'falcon'}}
+          user={{distro: 'alpine', username: 'horus', avatar: 'moth'}}
         />,
       );
       await Promise.resolve();
@@ -81,12 +81,12 @@ describe('MetroHomeScreen', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
 
     await ReactTestRenderer.act(async () => {
-      renderer.update(<MetroHomeScreen accountIntro={{onOpen, onDismiss, addableDistro: 'debian'}} onOpen={() => undefined} onOpenGithubLogin={() => undefined} user={{distro: 'alpine', username: 'horus', avatar: 'falcon'}} />);
+      renderer.update(<MetroHomeScreen accountIntro={{onOpen, onDismiss, addableDistro: 'debian'}} onOpen={() => undefined} onOpenGithubLogin={() => undefined} user={{distro: 'alpine', username: 'horus', avatar: 'moth'}} />);
     });
     expect(find('metro-account-intro-add')[0].props.children).toContain('create a Debian account');
 
     await ReactTestRenderer.act(async () => {
-      renderer.update(<MetroHomeScreen onOpen={() => undefined} onOpenGithubLogin={() => undefined} user={{distro: 'alpine', username: 'horus', avatar: 'falcon'}} />);
+      renderer.update(<MetroHomeScreen onOpen={() => undefined} onOpenGithubLogin={() => undefined} user={{distro: 'alpine', username: 'horus', avatar: 'moth'}} />);
     });
     expect(find('metro-account-intro')).toHaveLength(0);
     await ReactTestRenderer.act(async () => {
@@ -105,7 +105,7 @@ describe('MetroHomeScreen', () => {
           onOpen={() => undefined}
           onOpenGithubLogin={onOpenGithubLogin}
           onOpenUser={onOpenUser}
-          user={{distro: 'debian', username: 'nefer', avatar: 'scarab'}}
+          user={{distro: 'debian', username: 'nefer', avatar: 'bird-skull'}}
         />,
       );
       await Promise.resolve();

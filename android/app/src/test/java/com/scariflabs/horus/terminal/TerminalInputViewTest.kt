@@ -41,6 +41,17 @@ class TerminalInputViewTest {
   }
 
   @Test
+  fun `key bar CTRL plus v pastes instead of sending ^V`() {
+    assertEquals("", ctrlPasteRemainder("v", ctrlActive = true, altActive = false))
+    assertEquals("", ctrlPasteRemainder("V", ctrlActive = true, altActive = false))
+    assertEquals("ery", ctrlPasteRemainder("very", ctrlActive = true, altActive = false))
+    assertEquals(null, ctrlPasteRemainder("v", ctrlActive = false, altActive = false))
+    assertEquals(null, ctrlPasteRemainder("v", ctrlActive = true, altActive = true))
+    assertEquals(null, ctrlPasteRemainder("c", ctrlActive = true, altActive = false))
+    assertEquals(null, ctrlPasteRemainder("", ctrlActive = true, altActive = false))
+  }
+
+  @Test
   fun `keyboard deletes past the editor start go to the terminal`() {
     // Empty editor after an arrow, Tab, or Return: Gboard's backspace edits nothing.
     assertEquals(1, terminalDeletesPastEditorStart(cursor = 0, before = 1))

@@ -66,13 +66,14 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-# Avatar hieroglyphs
+# Avatar seals
 
-The nine user avatars in `assets/avatars/` (falcon, ibis, jackal, cat, cobra,
-scarab, lotus, papyrus, sun disk) were generated for Horus with OpenAI's image
-generation through Codex CLI, from the prompt in
-`assets/avatars/source/PROMPT.md`. The 1024 px originals are in
-`assets/avatars/source/`; the app ships transparent 96 dp copies cut from them.
+The fifteen user avatars in `assets/avatars/` (moth, moon, key, quill,
+seashell, crystal, hourglass, skull, candle, potion, lantern, bell jar, book,
+bird skull, scales) were generated for Horus with Venice AI's nano-banana-3
+model, from the prompt in `assets/avatars/source/PROMPT.md`. 512 px masters
+are in `assets/avatars/source/`; the app ships white ink and accent masks that
+`process_seals.py` cuts from the 1024 px originals, tinted with the theme.
 
 # PRoot runtime
 

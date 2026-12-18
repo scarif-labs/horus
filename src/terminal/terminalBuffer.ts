@@ -1,5 +1,5 @@
-import {Terminal, type IBufferCell, type IBufferLine, type IDisposable} from '@xterm/headless';
-import {Unicode11Addon} from '@xterm/addon-unicode11';
+import type {Terminal, IBufferCell, IBufferLine, IDisposable} from '@xterm/headless';
+import type {Unicode11Addon} from '@xterm/addon-unicode11';
 import {
   TERMINAL_SESSION_MAX_OUTPUT_BYTES,
   TERMINAL_SESSION_OUTPUT_WINDOW,
@@ -156,11 +156,15 @@ export class TerminalCellBuffer {
   constructor(size: TerminalSize, callbacks: TerminalCallbacks, options: {replyToThemeQueries?: boolean} = {}) {
     const bounded = terminalSize(size.rows, size.columns);
     this.callbacks = callbacks;
-    this.terminal = new Terminal({
+    // Lazy-load xterm only for non-native sessions (GitHub auth, clone helper,
+    // or tests) so Android native libghostty-vt sessions keep it out of Hermes.
+    const {Terminal: XtermTerminal} = require('@xterm/headless') as {Terminal: typeof Terminal};
+    const {Unicode11Addon: XtermUnicode11Addon} = require('@xterm/addon-unicode11') as {Unicode11Addon: typeof Unicode11Addon};
+    this.terminal = new XtermTerminal({
       rows: bounded.rows, cols: bounded.columns, scrollback: TERMINAL_SCROLLBACK_ROWS,
       allowProposedApi: true, logLevel: 'off', convertEol: false, reflowCursorLine: true,
     });
-    this.terminal.loadAddon(new Unicode11Addon());
+    this.terminal.loadAddon(new XtermUnicode11Addon());
     this.terminal.unicode.activeVersion = '11';
     this.listeners.push(this.terminal.onData(data => this.reply(data)));
     this.listeners.push(this.terminal.onScroll(() => {

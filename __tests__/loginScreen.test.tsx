@@ -3,8 +3,8 @@ import ReactTestRenderer from 'react-test-renderer';
 import type {ProfileUser} from '../src/profile/profileStore';
 import {LoginScreen} from '../src/ui/LoginScreen';
 
-const ALPINE_USER: ProfileUser = {distro: 'alpine', username: 'horus', avatar: 'falcon'};
-const DEBIAN_USER: ProfileUser = {distro: 'debian', username: 'deb', avatar: 'scarab'};
+const ALPINE_USER: ProfileUser = {distro: 'alpine', username: 'horus', avatar: 'moth'};
+const DEBIAN_USER: ProfileUser = {distro: 'debian', username: 'deb', avatar: 'bird-skull'};
 
 async function render(users: readonly ProfileUser[]) {
   const logins: [ProfileUser, string][] = [];

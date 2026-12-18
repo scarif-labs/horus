@@ -1,8 +1,8 @@
 import React from 'react';
 import {Image} from 'react-native';
+import {useTheme} from '../desktop/ThemeContext';
 import type {TerminalToolchainTarget} from '../native/NativeTerminalRuntime';
 import {BrandMark} from './BrandMark';
-import {uiColors} from './palette';
 
 /**
  * The AI apps' marks (see harness-logos/README.md for their sources). They
@@ -17,17 +17,15 @@ export const HARNESS_LOGO_SOURCES = {
 
 export type HarnessLogo = keyof typeof HARNESS_LOGO_SOURCES;
 
-/** The Codex mark is monochrome and takes the ink colour. */
-export const HARNESS_LOGO_TINT: Partial<Record<HarnessLogo, string>> = {codex: uiColors.ink};
-
 function isHarnessLogo(toolchain: TerminalToolchainTarget): toolchain is HarnessLogo {
   return toolchain in HARNESS_LOGO_SOURCES;
 }
 
 /** The app's own mark, or the Horus eye for the shell and GitHub CLI. */
 export function HarnessMark({toolchain, size}: Readonly<{toolchain: TerminalToolchainTarget; size: number}>): React.JSX.Element {
+  const theme = useTheme();
   if (!isHarnessLogo(toolchain)) return <BrandMark accessible={false} size={size} />;
-  const tint = HARNESS_LOGO_TINT[toolchain];
+  const tint = toolchain === 'codex' ? theme.ink : undefined;
   return (
     <Image
       accessibilityElementsHidden

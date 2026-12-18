@@ -116,6 +116,42 @@ class TerminalSessionService : Service() {
       ),
     )
   }
+  private val oomShield by lazy { OomShieldMonitor() }
+  private val oomDiagnosticStore by lazy {
+    OomDiagnosticStore(OomDiagnosticStore.defaultFile(filesDir))
+  }
+  private val sessionPeakMemory = ConcurrentHashMap<String, ProcessMemoryStats>()
+  private val oomShieldTickScheduled = AtomicBoolean(false)
+  private val oomShieldTick = object : Runnable {
+    override fun run() {
+      oomShieldTickScheduled.set(false)
+      if (stopping || !supervisorDelegate.isInitialized()) return
+      enqueueWorker {
+        val activeIds = supervisor.activeSessionIds()
+        if (activeIds.isEmpty()) return@enqueueWorker
+        for (sessionId in activeIds) {
+          val pid = supervisor.snapshot(sessionId)?.pid ?: continue
+          val pass = runCatching {
+            oomShield.shieldAndSampleSession(pid.toLong(), isHarnessSession(sessionId))
+          }.getOrNull() ?: continue
+          val stats = pass.peakAgentStats ?: continue
+          sessionPeakMemory.compute(sessionId) { _, existing ->
+            if (existing == null ||
+              stats.vmHwmBytes > existing.vmHwmBytes ||
+              (stats.vmHwmBytes == existing.vmHwmBytes && stats.rssAnonBytes > existing.rssAnonBytes)
+            ) {
+              stats
+            } else {
+              existing
+            }
+          }
+        }
+        if (!stopping && supervisor.activeSessionIds().isNotEmpty()) {
+          scheduleOomShieldTick()
+        }
+      }
+    }
+  }
   private val sessionStartElapsedMs = ConcurrentHashMap<String, Long>()
   private val firstOutputLogged = ConcurrentHashMap.newKeySet<String>()
   private val readyMarkerLogged = ConcurrentHashMap.newKeySet<String>()
@@ -146,24 +182,29 @@ class TerminalSessionService : Service() {
         if (startupPending) scheduleTurnTick()
       }
       recordSessionOutputTimings(sessionId, chunk)
-      sendEvent(
-        Bundle().apply {
-          putString(TerminalSessionServiceProtocol.KEY_EVENT_TYPE, TerminalSessionServiceProtocol.EVENT_OUTPUT)
-          putString(TerminalSessionServiceProtocol.KEY_SESSION_ID, sessionId)
-          putLong(TerminalSessionServiceProtocol.KEY_SEQ, seq)
-          sessionRecords[sessionId]?.let { record ->
-            putString(
-              TerminalSessionServiceProtocol.KEY_TARGET,
-              record.toolchainTarget ?: TerminalRuntimeContract.TOOLCHAIN_TARGET_SHELL,
-            )
-            putInt(TerminalSessionServiceProtocol.KEY_ROWS, record.rows)
-            putInt(TerminalSessionServiceProtocol.KEY_COLUMNS, record.columns)
-          }
-          // The supervisor hands each listener a fresh chunk that is never
-          // modified, and Messenger.send parcels it synchronously.
-          putByteArray(TerminalSessionServiceProtocol.KEY_BYTES, chunk)
-        },
-      )
+      // Only push live PTY output over Binder when a terminal canvas is attached.
+      // Detached/minimized windows stay quiet in the UI process and replay cleanly
+      // from BoundedSessionOutputHistory when re-subscribed.
+      if (attachedSessions.containsKey(sessionId)) {
+        sendEvent(
+          Bundle().apply {
+            putString(TerminalSessionServiceProtocol.KEY_EVENT_TYPE, TerminalSessionServiceProtocol.EVENT_OUTPUT)
+            putString(TerminalSessionServiceProtocol.KEY_SESSION_ID, sessionId)
+            putLong(TerminalSessionServiceProtocol.KEY_SEQ, seq)
+            sessionRecords[sessionId]?.let { record ->
+              putString(
+                TerminalSessionServiceProtocol.KEY_TARGET,
+                record.toolchainTarget ?: TerminalRuntimeContract.TOOLCHAIN_TARGET_SHELL,
+              )
+              putInt(TerminalSessionServiceProtocol.KEY_ROWS, record.rows)
+              putInt(TerminalSessionServiceProtocol.KEY_COLUMNS, record.columns)
+            }
+            // The supervisor hands each listener a fresh chunk that is never
+            // modified, and Messenger.send parcels it synchronously.
+            putByteArray(TerminalSessionServiceProtocol.KEY_BYTES, chunk)
+          },
+        )
+      }
       // A background PTY still needs to drain output. When no terminal screen
       // is attached, keep the replay ring bounded and release the reader's
       // output credit here instead of letting the hidden UI window stall it.
@@ -173,6 +214,8 @@ class TerminalSessionService : Service() {
     override fun onSessionExit(info: TerminalSessionSupervisor.SessionExitInfo) {
       attachedSessions.remove(info.sessionId)
       nonCountingSessionIds.remove(info.sessionId)
+      val peak = sessionPeakMemory.remove(info.sessionId)
+      val toolchain = sessionRecords[info.sessionId]?.toolchainTarget ?: TerminalRuntimeContract.TOOLCHAIN_TARGET_SHELL
       synchronized(turnLock) {
         turnTracker.remove(info.sessionId)
         startupRedraw.remove(info.sessionId)
@@ -182,6 +225,36 @@ class TerminalSessionService : Service() {
         "session_exit session=${info.sessionId} reason=${info.reason} code=${info.exitCode ?: "none"} signal=${info.signal ?: "none"}"
       android.util.Log.i(LOG_TAG, exitRecord)
       TerminalDebugLog.record(this@TerminalSessionService, exitRecord)
+      val isNaturalExit = info.reason == TerminalSessionSupervisor.REASON_PROCESS_EXIT || info.reason == "process_exited"
+      val isOomSuspected = info.signal.equals("sigkill", ignoreCase = true) ||
+        info.exitCode == 137 ||
+        (isNaturalExit && (info.signal != null || info.exitCode == 137))
+      if (isOomSuspected) {
+        val memAvail = oomShield.readMemAvailableBytes()
+        val vmHwmMb = peak?.vmHwmBytes?.let { it / (1024L * 1024L) } ?: -1L
+        val rssAnonMb = peak?.rssAnonBytes?.let { it / (1024L * 1024L) } ?: -1L
+        val memAvailMb = memAvail?.let { it / (1024L * 1024L) } ?: -1L
+        TerminalDebugLog.record(
+          this@TerminalSessionService,
+          "session_oom_exit session=${info.sessionId} target=$toolchain code=${info.exitCode ?: "none"} signal=${info.signal ?: "none"} vmHwmMb=$vmHwmMb rssAnonMb=$rssAnonMb memAvailMb=$memAvailMb",
+        )
+        runCatching {
+          oomDiagnosticStore.write(
+            OomExitDiagnostic(
+              sessionId = info.sessionId,
+              toolchain = toolchain,
+              exitCode = info.exitCode,
+              signal = info.signal,
+              reason = info.reason,
+              vmHwmBytes = peak?.vmHwmBytes,
+              rssAnonBytes = peak?.rssAnonBytes,
+              memAvailableBytes = memAvail,
+              comm = peak?.comm,
+              recordedAtMs = System.currentTimeMillis(),
+            ),
+          )
+        }
+      }
       sendEvent(
         Bundle().apply {
           putString(TerminalSessionServiceProtocol.KEY_EVENT_TYPE, TerminalSessionServiceProtocol.EVENT_EXIT)
@@ -209,7 +282,12 @@ class TerminalSessionService : Service() {
       listener = sessionEventListener,
       processTree = ProcessTree(),
       sendSignal = { pid, signal -> android.system.Os.kill(pid, signal) },
-      maxActiveSessions = sessionSettings::readLimit,
+      maxActiveSessions = {
+        sessionSettings.readLimit(
+          AdaptiveMemoryProfile.fromContext(applicationContext, sessionSettings.readLowMemoryMode())
+            .defaultMaxConcurrentSessions(),
+        )
+      },
       shouldBlockOutput = ::shouldBlockOutput,
     )
   }
@@ -345,10 +423,38 @@ class TerminalSessionService : Service() {
     return messenger.binder
   }
 
+  @Suppress("DEPRECATION")
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    if (level >= TRIM_MEMORY_RUNNING_MODERATE) {
+      trimDetachedHistories(level)
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  override fun onLowMemory() {
+    super.onLowMemory()
+    trimDetachedHistories(TRIM_MEMORY_COMPLETE)
+  }
+
+  private fun trimDetachedHistories(level: Int) {
+    enqueueWorker {
+      histories.forEach { (sessionId, history) ->
+        if (!attachedSessions.containsKey(sessionId)) {
+          history.trimToBytes(DETACHED_HISTORY_TRIM_BYTES)
+        }
+      }
+      TerminalDebugLog.record(this, "service_trim_memory level=$level")
+    }
+  }
+
   override fun onDestroy() {
     stopping = true
     TerminalDebugLog.record(this, "service_destroyed")
     handler.removeCallbacks(turnTick)
+    handler.removeCallbacks(oomShieldTick)
+    oomShieldTickScheduled.set(false)
+    sessionPeakMemory.clear()
     runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(resolverCallback) }
     stopProvisionProcess()
     if (remoteServerDelegate.isInitialized()) runCatching { remoteServer.close() }
@@ -638,6 +744,7 @@ class TerminalSessionService : Service() {
           this,
           "service_session_started request=$requestId session=$sessionId target=${toolchainTarget ?: "none"} rows=$rows columns=$columns duration_ms=${SystemClock.elapsedRealtime() - startRequestElapsedMs}",
         )
+        scheduleOomShieldTick()
         refreshSessionNotifications()
         sendResponse(reply, startSuccess(requestId, sessionId, outcome.handle.pid, rows, columns))
       }
@@ -875,6 +982,7 @@ class TerminalSessionService : Service() {
         sessionRecords.remove(sessionId)
         nonCountingSessionIds.remove(sessionId)
         attachedSessions.remove(sessionId)
+        sessionPeakMemory.remove(sessionId)
         runCatching { journal.remove(sessionId) }
         histories.remove(sessionId)
         refreshSessionNotifications()
@@ -967,6 +1075,12 @@ class TerminalSessionService : Service() {
           putLong(TerminalSessionServiceProtocol.KEY_STARTED_AT_MS, record.startedAtMs)
           // Lets a reopened session start the same app again after it quits.
           record.command?.let { putString(TerminalSessionServiceProtocol.KEY_COMMAND, it) }
+          putString(
+            TerminalSessionServiceProtocol.KEY_TURN_STATE,
+            synchronized(turnLock) {
+              if (turnTracker.state(record.sessionId) == HarnessTurnTracker.State.WORKING) "working" else "idle"
+            },
+          )
         }
       }
     sendResponse(
@@ -1087,6 +1201,7 @@ class TerminalSessionService : Service() {
     sessionRecords.clear()
     nonCountingSessionIds.clear()
     histories.clear()
+    sessionPeakMemory.clear()
     cancelSessionNotifications()
     clearAllSessionTimings()
     runCatching { journal.clear() }
@@ -1116,6 +1231,7 @@ class TerminalSessionService : Service() {
               val restarted = record.copy(startedAtMs = System.currentTimeMillis())
               sessionRecords[record.sessionId] = restarted
               runCatching { journal.upsert(restarted) }
+              scheduleOomShieldTick()
             }
             is TerminalSessionSupervisor.StartOutcome.Failure -> sessionStartElapsedMs.remove(record.sessionId)
           }
@@ -1133,6 +1249,7 @@ class TerminalSessionService : Service() {
     sessionRecords.clear()
     nonCountingSessionIds.clear()
     histories.clear()
+    sessionPeakMemory.clear()
     clearAllSessionTimings()
     runCatching { journal.clear() }
     if (supervisorDelegate.isInitialized()) runCatching { supervisor.shutdownAll("service_stopped") }
@@ -1343,7 +1460,8 @@ class TerminalSessionService : Service() {
                 putInt(TerminalSessionServiceProtocol.KEY_ROWS, it.rows)
                 putInt(TerminalSessionServiceProtocol.KEY_COLUMNS, it.columns)
               }
-              putByteArray(TerminalSessionServiceProtocol.KEY_BYTES, event.bytes.copyOf())
+              // snapshot() already returned an isolated copy per event.
+              putByteArray(TerminalSessionServiceProtocol.KEY_BYTES, event.bytes)
             }
           })
         }
@@ -1576,6 +1694,12 @@ class TerminalSessionService : Service() {
     handler.postDelayed(turnTick, TURN_TICK_MS)
   }
 
+  private fun scheduleOomShieldTick() {
+    if (stopping) return
+    if (!oomShieldTickScheduled.compareAndSet(false, true)) return
+    handler.postDelayed(oomShieldTick, OOM_SHIELD_TICK_MS)
+  }
+
   private fun isHarnessSession(sessionId: String): Boolean = isHarnessTarget(sessionRecords[sessionId]?.toolchainTarget)
 
   private fun isHarnessTarget(target: String?): Boolean =
@@ -1627,6 +1751,8 @@ class TerminalSessionService : Service() {
     const val TURN_NOTIFICATION_BASE_ID = 2000
     const val TURN_NOTIFICATION_ID_RANGE = 1000
     const val TURN_TICK_MS = 1_000L
+    const val OOM_SHIELD_TICK_MS = 2_000L
+    const val DETACHED_HISTORY_TRIM_BYTES = 128 * 1024
     // Long enough for the app to handle SIGWINCH at the shrunken size before
     // the restore arrives; a coalesced pair would look like no change.
     const val REDRAW_RESTORE_DELAY_MS = 250L
@@ -1671,6 +1797,17 @@ class BoundedSessionOutputHistory(
 
   fun snapshot(): List<Event> = synchronized(lock) {
     events.map { event -> Event(event.seq, event.bytes.copyOf()) }
+  }
+
+  /** Reclaims older replay chunks under OS memory pressure without dropping the newest tail. */
+  fun trimToBytes(targetBytes: Int) {
+    val bounded = targetBytes.coerceAtLeast(0)
+    synchronized(lock) {
+      while (bytes > bounded && events.size > 1) {
+        val removed = events.removeFirst()
+        bytes -= removed.bytes.size
+      }
+    }
   }
 
   private companion object {
