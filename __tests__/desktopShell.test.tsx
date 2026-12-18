@@ -2,7 +2,7 @@ import React from 'react';
 import {Text} from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import {DesktopShell, type DesktopShellProps} from '../src/desktop/DesktopShell';
-import {ThemeProvider, useDesktopPreferences} from '../src/desktop/ThemeContext';
+import {ThemeProvider} from '../src/desktop/ThemeContext';
 import type {DesktopWindowEntry} from '../src/desktop/desktopTypes';
 import type {DeviceSnapshot} from '../src/device/deviceSnapshot';
 import type {ProfileUser} from '../src/profile/profileStore';
@@ -78,14 +78,6 @@ async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 6; i += 1) {
     await Promise.resolve();
   }
-}
-
-function LayoutSetter({layout}: Readonly<{layout: 'mac' | 'xp'}>): null {
-  const {setLayout} = useDesktopPreferences();
-  React.useEffect(() => {
-    setLayout(layout);
-  }, [layout, setLayout]);
-  return null;
 }
 
 function makeProps(overrides: Partial<DesktopShellProps> = {}): DesktopShellProps {
@@ -194,68 +186,6 @@ describe('DesktopShell', () => {
     expect(
       root.findByProps({testID: 'mac-widget-memory'}).props.accessibilityLabel,
     ).toContain('Open memory settings');
-
-    await ReactTestRenderer.act(async () => {
-      renderer.unmount();
-      await Promise.resolve();
-    });
-  });
-
-  test('XP layout renders telemetry bar, bottom-anchored icon stacks, and clean Start taskbar with NO Settings/Logout buttons', async () => {
-    const props = makeProps();
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
-
-    await ReactTestRenderer.act(async () => {
-      renderer = ReactTestRenderer.create(
-        <ThemeProvider initialPreferences={{layout: 'xp'}}>
-          <LayoutSetter layout="xp" />
-          <DesktopShell {...props} />
-        </ThemeProvider>,
-      );
-      await flushMicrotasks();
-    });
-
-    const root = renderer.root;
-    expect(root.findByProps({testID: 'xp-desktop-view'})).toBeDefined();
-    expect(root.findAllByProps({testID: 'mac-desktop-view'})).toHaveLength(0);
-
-    // Top telemetry bar shows RAM and DISK and NO logout button
-    const statusBar = root.findByProps({testID: 'xp-status-bar'});
-    const statusText = collectText(statusBar);
-    expect(statusText).toContain('RAM');
-    expect(statusText).toContain('DISK');
-    expect(statusText.toLowerCase()).not.toContain('log out');
-    expect(statusText.toLowerCase()).not.toContain('logout');
-
-    // Bottom-left harness stack
-    const harnessStack = root.findByProps({testID: 'xp-harness-stack'});
-    expect(harnessStack.findByProps({testID: 'xp-icon-claude'})).toBeDefined();
-    expect(harnessStack.findByProps({testID: 'xp-icon-codex'})).toBeDefined();
-    expect(harnessStack.findByProps({testID: 'xp-icon-opencode'})).toBeDefined();
-    expect(harnessStack.findByProps({testID: 'xp-icon-shell'})).toBeDefined();
-
-    // Bottom-right utility stack
-    const utilityStack = root.findByProps({testID: 'xp-utility-stack'});
-    expect(utilityStack.findByProps({testID: 'xp-icon-files'})).toBeDefined();
-    expect(utilityStack.findByProps({testID: 'xp-icon-settings'})).toBeDefined();
-
-    // Clean bottom Start taskbar with window tabs and STRICTLY NO Settings/Logout buttons
-    const taskbar = root.findByProps({testID: 'xp-taskbar'});
-    expect(taskbar.findByProps({testID: 'xp-start-button'})).toBeDefined();
-    expect(taskbar.findByProps({testID: 'xp-window-tab-win-claude'})).toBeDefined();
-    expect(taskbar.findByProps({testID: 'xp-window-tab-win-opencode'})).toBeDefined();
-    const taskbarText = collectText(taskbar).toLowerCase();
-    expect(taskbarText).not.toContain('settings');
-    expect(taskbarText).not.toContain('log out');
-    expect(taskbarText).not.toContain('logout');
-
-    // Clicking XP icon and window tab
-    await ReactTestRenderer.act(async () => {
-      root.findByProps({testID: 'xp-icon-codex'}).props.onPress();
-      root.findByProps({testID: 'xp-window-tab-win-claude'}).props.onPress();
-    });
-    expect(props.onLaunch).toHaveBeenCalledWith('codex');
-    expect(props.onFocusWindow).toHaveBeenCalledWith('win-claude');
 
     await ReactTestRenderer.act(async () => {
       renderer.unmount();

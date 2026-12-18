@@ -136,14 +136,10 @@ describe('OnboardingScreen (First Boot)', () => {
     expect(has('distro-alpine-selected')).toBe(true);
     expect(actions.installRootfs).not.toHaveBeenCalled();
 
-    // Live theme & layout switching updates immediately
+    // Live theme switching updates immediately; there is no desktop style choice
     await press('onboarding-theme-tokyo-night');
     expect(has('onboarding-theme-tokyo-night-selected')).toBe(true);
-    await press('onboarding-layout-xp');
-    expect(
-      renderer.root.findByProps({testID: 'onboarding-layout-xp'}).props.accessibilityState
-        ?.checked,
-    ).toBe(true);
+    expect(has('onboarding-layout')).toBe(false);
 
     // Back button returns to Welcome before download starts
     await press('onboarding-back');

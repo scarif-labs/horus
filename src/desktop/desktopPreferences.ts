@@ -2,9 +2,6 @@ import {NativeModules} from 'react-native';
 import type {TerminalToolchainTarget} from '../native/NativeTerminalRuntime';
 import {DEFAULT_THEME_ID, isThemeId, type ThemeId} from '../terminal/palette';
 
-export const DESKTOP_LAYOUT_IDS = ['mac', 'xp'] as const;
-export type DesktopLayoutId = (typeof DESKTOP_LAYOUT_IDS)[number];
-
 /** 'custom' is a photo the user picked from their gallery; see pickWallpaper. */
 export const WALLPAPER_MODES = ['theme', 'solid', 'custom'] as const;
 export type WallpaperMode = (typeof WALLPAPER_MODES)[number];
@@ -13,7 +10,6 @@ export type WallpaperMode = (typeof WALLPAPER_MODES)[number];
 export type CustomWallpaper = Readonly<{uri: string; blurUri: string}>;
 
 export type DesktopPreferences = Readonly<{
-  layout: DesktopLayoutId;
   themeId: ThemeId;
   wallpaperMode: WallpaperMode;
   /** Set by the native store once a photo has been imported; never written from JS. */
@@ -23,7 +19,6 @@ export type DesktopPreferences = Readonly<{
 export type DesktopPreferencesPatch = Partial<Omit<DesktopPreferences, 'customWallpaper'>>;
 
 export const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
-  layout: 'mac',
   themeId: DEFAULT_THEME_ID,
   wallpaperMode: 'theme',
 };
@@ -123,10 +118,6 @@ function isBoundedSessionLimit(value: unknown): value is number {
   );
 }
 
-export function isDesktopLayoutId(value: unknown): value is DesktopLayoutId {
-  return typeof value === 'string' && (DESKTOP_LAYOUT_IDS as readonly string[]).includes(value);
-}
-
 export function isWallpaperMode(value: unknown): value is WallpaperMode {
   return typeof value === 'string' && (WALLPAPER_MODES as readonly string[]).includes(value);
 }
@@ -181,11 +172,9 @@ export function sanitizeDesktopPreferencesPatch(
 ): DesktopPreferencesPatch {
   if (!isRecord(partial)) return {};
   const sanitized: {
-    layout?: DesktopLayoutId;
     themeId?: ThemeId;
     wallpaperMode?: WallpaperMode;
   } = {};
-  if (isDesktopLayoutId(partial.layout)) sanitized.layout = partial.layout;
   if (isThemeId(partial.themeId)) sanitized.themeId = partial.themeId;
   if (isWallpaperMode(partial.wallpaperMode)) sanitized.wallpaperMode = partial.wallpaperMode;
   return sanitized;
@@ -205,7 +194,6 @@ export function parseDesktopPreferences(
     : undefined;
   const wallpaperMode = isWallpaperMode(value.wallpaperMode) ? value.wallpaperMode : fallback.wallpaperMode;
   return {
-    layout: isDesktopLayoutId(value.layout) ? value.layout : fallback.layout,
     themeId: isThemeId(value.themeId) ? value.themeId : fallback.themeId,
     // A photo mode with no photo behind it shows the theme artwork.
     wallpaperMode: wallpaperMode === 'custom' && customWallpaper === undefined ? 'theme' : wallpaperMode,

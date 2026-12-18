@@ -14,7 +14,6 @@ import {
   readDesktopPreferences,
   sanitizeDesktopPreferencesPatch,
   writeDesktopPreferences,
-  type DesktopLayoutId,
   type DesktopPreferences,
   type DesktopPreferencesPatch,
   type PickWallpaperResult,
@@ -25,7 +24,6 @@ export type DesktopPreferencesContextValue = Readonly<{
   preferences: DesktopPreferences;
   theme: ThemeTokens;
   ready: boolean;
-  setLayout: (layout: DesktopLayoutId) => void;
   setThemeId: (themeId: ThemeId) => void;
   setWallpaperMode: (wallpaperMode: WallpaperMode) => void;
   /** Opens the gallery; a picked photo becomes the wallpaper. */
@@ -39,7 +37,6 @@ const DEFAULT_CONTEXT_VALUE: DesktopPreferencesContextValue = {
   preferences: DEFAULT_DESKTOP_PREFERENCES,
   theme: THEMES.horus,
   ready: true,
-  setLayout: noop,
   setThemeId: noop,
   setWallpaperMode: noop,
   pickWallpaper: async () => 'error',
@@ -54,7 +51,7 @@ export type ThemeProviderProps = Readonly<{
 }>;
 
 /**
- * Provides the active theme tokens and desktop layout preferences across the
+ * Provides the active theme tokens and desktop preferences across the
  * UI tree. Loads persisted preferences on mount, applies updates
  * optimistically, and persists changes natively without overwriting newer
  * local edits if hydration finishes late.
@@ -78,7 +75,6 @@ export function ThemeProvider({
         setPreferences(current => {
           const dirty = dirtyKeysRef.current;
           return {
-            layout: dirty.has('layout') ? current.layout : loaded.layout,
             themeId: dirty.has('themeId') ? current.themeId : loaded.themeId,
             wallpaperMode: dirty.has('wallpaperMode')
               ? current.wallpaperMode
@@ -106,13 +102,6 @@ export function ThemeProvider({
     setPreferences(current => ({...current, ...sanitized}));
     void writeDesktopPreferences(sanitized);
   }, []);
-
-  const setLayout = useCallback(
-    (layout: DesktopLayoutId) => {
-      updatePreferences({layout});
-    },
-    [updatePreferences],
-  );
 
   const setThemeId = useCallback(
     (themeId: ThemeId) => {
@@ -146,13 +135,12 @@ export function ThemeProvider({
       preferences,
       theme: getThemeTokens(preferences.themeId),
       ready,
-      setLayout,
       setThemeId,
       setWallpaperMode,
       pickWallpaper,
       updatePreferences,
     }),
-    [pickWallpaper, preferences, ready, setLayout, setThemeId, setWallpaperMode, updatePreferences],
+    [pickWallpaper, preferences, ready, setThemeId, setWallpaperMode, updatePreferences],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

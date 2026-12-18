@@ -102,7 +102,7 @@ function backgroundDownloadPill(
 /**
  * First Boot — Pocket OS Setup Assistant in five beats:
  *   1. Wake hero + interactive agent showcase
- *   2. Linux distribution (Alpine / Debian) + live theme & desktop layout preview
+ *   2. Linux distribution (Alpine / Debian) + live theme preview
  *   3. Local OS user in two halves: seal carousel + username, then password
  *   4. Background permissions (notifications & unrestricted battery)
  *   5. Unified provisioning + interactive terminal keybar playground → Boot into Horus

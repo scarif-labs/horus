@@ -56,7 +56,7 @@ export type DesktopAccountIntro = Readonly<{
 
 export type DesktopSshStatus = 'listening' | 'on' | 'starting' | 'off';
 
-/** Shared props for both MacDesktopView and XpDesktopView. */
+/** Props for MacDesktopView. */
 export type DesktopViewProps = Readonly<{
   user?: ProfileUser;
   githubAccount?: GithubAccount;

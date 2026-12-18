@@ -8,7 +8,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import type {DesktopLayoutId} from '../../desktop/desktopPreferences';
 import {WidgetSurface} from '../../desktop/MacSystemWidgets';
 import {useDesktopPreferences, useTheme} from '../../desktop/ThemeContext';
 import {THEME_WALLPAPERS} from '../../desktop/wallpapers';
@@ -25,7 +24,6 @@ import type {AccountDraftState} from '../AccountForm';
 import {useBackgroundPermissions, type BackgroundPermissionActions} from '../BackgroundPermissions';
 import {HorusButton} from '../controls/HorusButton';
 import {Notice} from '../controls/Notice';
-import {Segmented, type SegmentedOption} from '../controls/Segmented';
 import {EntryIcon} from '../EntryIcon';
 import {InteractivePressable as Pressable} from '../InteractivePressable';
 import {MirrorPicker} from '../MirrorPicker';
@@ -127,11 +125,6 @@ const DISTRO_OPTIONS: readonly DistroOption[] = [
   },
 ];
 
-const LAYOUT_OPTIONS: readonly SegmentedOption<DesktopLayoutId>[] = [
-  {value: 'mac', label: 'Glass OS', testID: 'onboarding-layout-mac'},
-  {value: 'xp', label: 'Classic XP', testID: 'onboarding-layout-xp'},
-];
-
 export function EnvironmentStep({
   step,
   distro,
@@ -145,7 +138,7 @@ export function EnvironmentStep({
   onBack: () => void;
   onContinue: () => void;
 }>): React.JSX.Element {
-  const {preferences, theme, setThemeId, setLayout} = useDesktopPreferences();
+  const {preferences, theme, setThemeId} = useDesktopPreferences();
 
   return (
     <FirstBootShell
@@ -290,18 +283,6 @@ export function EnvironmentStep({
               </Pressable>
             );
           })}
-        </View>
-
-        <View style={[styles.layoutRow, {borderTopColor: theme.borderSoft}]}>
-          <Text style={[styles.layoutLabel, {color: theme.muted}]}>Desktop style</Text>
-          <Segmented
-            compact
-            onChange={setLayout}
-            options={LAYOUT_OPTIONS}
-            role="radiogroup"
-            testID="onboarding-layout"
-            value={preferences.layout}
-          />
         </View>
       </WidgetSurface>
     </FirstBootShell>
@@ -1390,19 +1371,6 @@ const styles = StyleSheet.create({
     height: 16,
     justifyContent: 'center',
     width: 16,
-  },
-  layoutRow: {
-    alignItems: 'center',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 12,
-    paddingTop: 11,
-  },
-  layoutLabel: {
-    fontFamily: UI_FONT_FAMILY,
-    fontSize: 12.5,
-    fontWeight: '600',
   },
   // Beat 3: Account
   // Beat 4: Permissions

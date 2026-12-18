@@ -21,7 +21,6 @@ import {LogoutConfirmModal} from './LogoutConfirmModal';
 import {MAC_DOCK_HEIGHT, MacDesktopView, MacGlassDock} from './MacDesktopView';
 import {useDesktopPreferences} from './ThemeContext';
 import {WallpaperBackdrop} from './WallpaperBackdrop';
-import {XP_TASKBAR_HEIGHT, XpDesktopView, XpTaskbar} from './XpDesktopView';
 import {
   MINIMIZE_COACHMARK_MAX_SHOWS,
   coachmarkUserKey,
@@ -141,8 +140,7 @@ export function DesktopShell({
   recordCoachmarkShown = recordMinimizeCoachmarkShown,
   testID,
 }: DesktopShellProps): React.JSX.Element {
-  const {preferences, theme} = useDesktopPreferences();
-  const layout = preferences.layout;
+  const {theme} = useDesktopPreferences();
 
   const [snapshot, setSnapshot] = React.useState<DeviceSnapshot | null>(initialSnapshot);
   const [sshStatus, setSshStatus] = React.useState<DesktopSshStatus>('off');
@@ -285,13 +283,13 @@ export function DesktopShell({
     if (previous === undefined || !isRunningSessionWindow(previous)) return;
     const minimized = windows.find(entry => entry.id === previous.id);
     if (minimized?.state !== 'minimized') return;
-    if (layout !== 'mac' || coachmarkKey === undefined || menuOpen || logoutVisible) return;
+    if (coachmarkKey === undefined || menuOpen || logoutVisible) return;
     const count = coachmarkCountRef.current;
     if (count === undefined || count >= MINIMIZE_COACHMARK_MAX_SHOWS) return;
     coachmarkCountRef.current = count + 1;
     setCoachmarkWindowId(current => current ?? previous.id);
     void recordCoachmarkShown(coachmarkKey).catch(() => undefined);
-  }, [activeWindow, coachmarkKey, layout, logoutVisible, menuOpen, recordCoachmarkShown, windows]);
+  }, [activeWindow, coachmarkKey, logoutVisible, menuOpen, recordCoachmarkShown, windows]);
 
   const dismissCoachmark = React.useCallback(() => {
     setCoachmarkWindowId(undefined);
@@ -368,11 +366,7 @@ export function DesktopShell({
   const activeWindowFullscreen = activeWindow?.kind === 'terminal';
 
   const bottomChromeHeight =
-    keyboardVisible || activeWindowFullscreen
-      ? 0
-      : layout === 'mac'
-        ? MAC_DOCK_HEIGHT
-        : XP_TASKBAR_HEIGHT;
+    keyboardVisible || activeWindowFullscreen ? 0 : MAC_DOCK_HEIGHT;
 
   const showAccountIntro =
     accountIntro !== undefined && user !== undefined && activeWindow === undefined;
@@ -392,47 +386,27 @@ export function DesktopShell({
             activeWindow !== undefined && styles.desktopLayerHidden,
           ]}
           testID="desktop-background-layer">
-          {layout === 'xp' ? (
-            <XpDesktopView
-              activeWindowId={activeWindowId}
-              githubAccount={githubAccount}
-              keyboardVisible={keyboardVisible}
-              maxWindows={maxWindows}
-              menuOpen={menuOpen}
-              now={now}
-              onFocusWindow={onFocusWindow}
-              onLaunch={onLaunch}
-              onOpenGithub={onOpenGithub}
-              onToggleMenu={handleToggleMenu}
-              snapshot={snapshot}
-              sshStatus={sshStatus}
-              topInset={topInset}
-              user={user}
-              windows={windows}
-            />
-          ) : (
-            <MacDesktopView
-              activeWindowId={activeWindowId}
-              appVersion={appVersion}
-              coachmarkWindowId={coachmarkVisible ? coachmarkWindowId : undefined}
-              githubAccount={githubAccount}
-              keyboardVisible={keyboardVisible}
-              maxWindows={maxWindows}
-              menuOpen={menuOpen}
-              now={now}
-              onFocusWindow={onFocusWindow}
-              onDismissCoachmark={dismissCoachmark}
-              onLaunch={onLaunch}
-              onOpenGithub={onOpenGithub}
-              onOpenMemorySettings={onOpenMemorySettings}
-              onToggleMenu={handleToggleMenu}
-              snapshot={snapshot}
-              sshStatus={sshStatus}
-              topInset={topInset}
-              user={user}
-              windows={windows}
-            />
-          )}
+          <MacDesktopView
+            activeWindowId={activeWindowId}
+            appVersion={appVersion}
+            coachmarkWindowId={coachmarkVisible ? coachmarkWindowId : undefined}
+            githubAccount={githubAccount}
+            keyboardVisible={keyboardVisible}
+            maxWindows={maxWindows}
+            menuOpen={menuOpen}
+            now={now}
+            onFocusWindow={onFocusWindow}
+            onDismissCoachmark={dismissCoachmark}
+            onLaunch={onLaunch}
+            onOpenGithub={onOpenGithub}
+            onOpenMemorySettings={onOpenMemorySettings}
+            onToggleMenu={handleToggleMenu}
+            snapshot={snapshot}
+            sshStatus={sshStatus}
+            topInset={topInset}
+            user={user}
+            windows={windows}
+          />
         </View>
 
         {activeWindow !== undefined ? (
@@ -455,23 +429,13 @@ export function DesktopShell({
                 pointerEvents="box-none"
                 style={styles.bottomChromeOverlay}
                 testID="window-bottom-chrome">
-                {layout === 'xp' ? (
-                  <XpTaskbar
-                    activeWindowId={activeWindowId}
-                    menuOpen={menuOpen}
-                    onFocusWindow={onFocusWindow}
-                    onToggleMenu={handleToggleMenu}
-                    windows={windows}
-                  />
-                ) : (
-                  <MacGlassDock
-                    activeWindowId={activeWindowId}
-                    maxWindows={maxWindows}
-                    onFocusWindow={onFocusWindow}
-                    onLaunch={onLaunch}
-                    windows={windows}
-                  />
-                )}
+                <MacGlassDock
+                  activeWindowId={activeWindowId}
+                  maxWindows={maxWindows}
+                  onFocusWindow={onFocusWindow}
+                  onLaunch={onLaunch}
+                  windows={windows}
+                />
               </View>
             )}
           </View>
@@ -565,7 +529,6 @@ export function DesktopShell({
         ) : null}
 
         <HorusMenuPopover
-          anchor={layout === 'mac' ? 'top-left' : 'bottom-left'}
           githubAccount={githubAccount}
           onClose={() => setMenuOpen(false)}
           onOpenAccount={onOpenAccount}

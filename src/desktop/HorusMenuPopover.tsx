@@ -9,7 +9,6 @@ import {useTheme} from './ThemeContext';
 
 export type HorusMenuPopoverProps = Readonly<{
   visible: boolean;
-  anchor: 'top-left' | 'bottom-left';
   user?: ProfileUser;
   otherUsers?: readonly ProfileUser[];
   githubAccount?: GithubAccount;
@@ -21,12 +20,10 @@ export type HorusMenuPopoverProps = Readonly<{
 }>;
 
 /**
- * OS-style Horus menu popover anchored below the top bar (macOS layout) or
- * above the Start button (Classic XP layout).
+ * OS-style Horus menu popover anchored below the top bar.
  */
 export function HorusMenuPopover({
   visible,
-  anchor,
   user,
   otherUsers,
   githubAccount,
@@ -40,7 +37,7 @@ export function HorusMenuPopover({
   if (!visible) return null;
 
   const topInset = Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0;
-  const positionStyle = anchor === 'top-left' ? {top: topInset + 52} : {bottom: 62};
+  const positionStyle = {top: topInset + 52};
   const switchableUsers = onSwitchDistro && otherUsers ? otherUsers : [];
 
   const runAndClose = (action: () => void) => () => {

@@ -82,6 +82,7 @@ describe('desktopPreferences native bridge', () => {
 
   test('reads persisted desktop preferences and sanitizes partial or malformed native payloads', async () => {
     nativeModules.HorusDevice = {
+      // A layout key left over from the removed Classic XP desktop is ignored.
       getDesktopPreferences: jest.fn(async () => ({
         layout: 'xp',
         themeId: 'tokyo-night',
@@ -89,20 +90,17 @@ describe('desktopPreferences native bridge', () => {
       })),
     };
     await expect(readDesktopPreferences()).resolves.toEqual({
-      layout: 'xp',
       themeId: 'tokyo-night',
       wallpaperMode: 'solid',
     });
 
     nativeModules.HorusDevice = {
       getDesktopPreferences: jest.fn(async () => ({
-        layout: 'invalid',
         themeId: 'kanagawa',
         wallpaperMode: 42,
       })),
     };
     await expect(readDesktopPreferences()).resolves.toEqual({
-      layout: 'mac',
       themeId: 'kanagawa',
       wallpaperMode: 'theme',
     });
@@ -119,28 +117,28 @@ describe('desktopPreferences native bridge', () => {
     const photo = {uri: 'file:///data/user/0/com.scariflabs.horus/files/wallpapers/custom-1.webp', blurUri: 'file:///data/user/0/com.scariflabs.horus/files/wallpapers/custom-1-blur.webp'};
     nativeModules.HorusDevice = {
       getDesktopPreferences: jest.fn(async () => ({
-        layout: 'mac', themeId: 'horus', wallpaperMode: 'custom',
+        themeId: 'horus', wallpaperMode: 'custom',
         customWallpaperUri: photo.uri, customWallpaperBlurUri: photo.blurUri,
       })),
     };
-    await expect(readDesktopPreferences()).resolves.toEqual({layout: 'mac', themeId: 'horus', wallpaperMode: 'custom', customWallpaper: photo});
+    await expect(readDesktopPreferences()).resolves.toEqual({themeId: 'horus', wallpaperMode: 'custom', customWallpaper: photo});
 
     nativeModules.HorusDevice = {
       getDesktopPreferences: jest.fn(async () => ({
-        layout: 'mac', themeId: 'horus', wallpaperMode: 'custom', customWallpaperUri: 'https://example.com/x.webp',
+        themeId: 'horus', wallpaperMode: 'custom', customWallpaperUri: 'https://example.com/x.webp',
       })),
     };
-    await expect(readDesktopPreferences()).resolves.toEqual({layout: 'mac', themeId: 'horus', wallpaperMode: 'theme'});
+    await expect(readDesktopPreferences()).resolves.toEqual({themeId: 'horus', wallpaperMode: 'theme'});
   });
 
   test('pickWallpaper reports picked, cancelled and native errors', async () => {
-    const picked = {layout: 'mac', themeId: 'horus', wallpaperMode: 'custom', customWallpaperUri: 'file:///w/custom-2.webp', customWallpaperBlurUri: 'file:///w/custom-2-blur.webp', status: 'picked'};
+    const picked = {themeId: 'horus', wallpaperMode: 'custom', customWallpaperUri: 'file:///w/custom-2.webp', customWallpaperBlurUri: 'file:///w/custom-2-blur.webp', status: 'picked'};
     nativeModules.HorusDevice = {pickWallpaper: jest.fn(async () => picked)};
     await expect(pickWallpaper()).resolves.toEqual({
       kind: 'picked',
-      preferences: {layout: 'mac', themeId: 'horus', wallpaperMode: 'custom', customWallpaper: {uri: 'file:///w/custom-2.webp', blurUri: 'file:///w/custom-2-blur.webp'}},
+      preferences: {themeId: 'horus', wallpaperMode: 'custom', customWallpaper: {uri: 'file:///w/custom-2.webp', blurUri: 'file:///w/custom-2-blur.webp'}},
     });
-    nativeModules.HorusDevice = {pickWallpaper: jest.fn(async () => ({layout: 'mac', themeId: 'horus', wallpaperMode: 'theme', status: 'cancelled'}))};
+    nativeModules.HorusDevice = {pickWallpaper: jest.fn(async () => ({themeId: 'horus', wallpaperMode: 'theme', status: 'cancelled'}))};
     await expect(pickWallpaper()).resolves.toMatchObject({kind: 'cancelled'});
     nativeModules.HorusDevice = {pickWallpaper: jest.fn(async () => { throw Object.assign(new Error('x'), {code: 'wallpaper_too_large'}); })};
     await expect(pickWallpaper()).resolves.toEqual({kind: 'error', code: 'wallpaper_too_large'});
@@ -154,24 +152,18 @@ describe('desktopPreferences native bridge', () => {
 
     await expect(
       writeDesktopPreferences({
-        layout: 'xp',
         themeId: 'unknown' as ThemeId,
         wallpaperMode: 'solid',
       }),
     ).resolves.toEqual({
-      layout: 'xp',
       themeId: 'horus',
       wallpaperMode: 'solid',
     });
-    expect(setDesktopPreferences).toHaveBeenCalledWith({
-      layout: 'xp',
-      wallpaperMode: 'solid',
-    });
+    expect(setDesktopPreferences).toHaveBeenCalledWith({wallpaperMode: 'solid'});
 
     setDesktopPreferences.mockClear();
     nativeModules.HorusDevice = {
       getDesktopPreferences: jest.fn(async () => ({
-        layout: 'xp',
         themeId: 'matte-black',
         wallpaperMode: 'theme',
       })),
@@ -180,7 +172,6 @@ describe('desktopPreferences native bridge', () => {
     await expect(
       writeDesktopPreferences({themeId: 'bogus' as ThemeId}),
     ).resolves.toEqual({
-      layout: 'xp',
       themeId: 'matte-black',
       wallpaperMode: 'theme',
     });
@@ -189,7 +180,6 @@ describe('desktopPreferences native bridge', () => {
     // Supports fallback without native module
     delete nativeModules.HorusDevice;
     await expect(writeDesktopPreferences({themeId: 'kanagawa'})).resolves.toEqual({
-      layout: 'mac',
       themeId: 'kanagawa',
       wallpaperMode: 'theme',
     });
@@ -379,7 +369,6 @@ describe('ThemeContext & ThemeProvider', () => {
     expect(observedTheme).toBe(THEMES.horus);
     expect(observedCtx.preferences).toEqual(DEFAULT_DESKTOP_PREFERENCES);
     expect(() => observedCtx.setThemeId('kanagawa')).not.toThrow();
-    expect(() => observedCtx.setLayout('xp')).not.toThrow();
     expect(() => observedCtx.setWallpaperMode('solid')).not.toThrow();
 
     await ReactTestRenderer.act(async () => {
@@ -428,11 +417,10 @@ describe('ThemeContext & ThemeProvider', () => {
     expect(observedCtx.preferences.themeId).toBe('matte-black');
     expect(setDesktopPreferences).toHaveBeenCalledWith({themeId: 'matte-black'});
 
-    // Stale hydration arrives with layout='xp', themeId='tokyo-night', wallpaperMode='solid'
+    // Stale hydration arrives with themeId='tokyo-night', wallpaperMode='solid'
     // Local themeId edit MUST win while untouched keys hydrate!
     await ReactTestRenderer.act(async () => {
       resolveLoad({
-        layout: 'xp',
         themeId: 'tokyo-night',
         wallpaperMode: 'solid',
       });
@@ -441,7 +429,6 @@ describe('ThemeContext & ThemeProvider', () => {
 
     expect(observedCtx.ready).toBe(true);
     expect(observedCtx.preferences).toEqual({
-      layout: 'xp',
       themeId: 'matte-black',
       wallpaperMode: 'solid',
     });
@@ -449,15 +436,12 @@ describe('ThemeContext & ThemeProvider', () => {
 
     // Further setter updates work and persist
     await ReactTestRenderer.act(async () => {
-      observedCtx.setLayout('mac');
       observedCtx.setWallpaperMode('theme');
     });
     expect(observedCtx.preferences).toEqual({
-      layout: 'mac',
       themeId: 'matte-black',
       wallpaperMode: 'theme',
     });
-    expect(setDesktopPreferences).toHaveBeenCalledWith({layout: 'mac'});
     expect(setDesktopPreferences).toHaveBeenCalledWith({wallpaperMode: 'theme'});
 
     await ReactTestRenderer.act(async () => {

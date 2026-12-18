@@ -444,15 +444,10 @@ class HorusDeviceModule(
   @ReactMethod
   fun setDesktopPreferences(request: ReadableMap, promise: Promise) {
     try {
-      val layout = optionalString(request, KEY_DESKTOP_LAYOUT)
       val themeId = optionalString(request, KEY_DESKTOP_THEME_ID)
       val wallpaperMode = optionalString(request, KEY_DESKTOP_WALLPAPER_MODE)
       val editor = desktopPreferences.edit()
       var changed = false
-      if (layout != null && layout in VALID_DESKTOP_LAYOUTS) {
-        editor.putString(KEY_DESKTOP_LAYOUT, layout)
-        changed = true
-      }
       if (themeId != null && themeId in VALID_DESKTOP_THEMES) {
         editor.putString(KEY_DESKTOP_THEME_ID, themeId)
         changed = true
@@ -637,8 +632,6 @@ class HorusDeviceModule(
   }
 
   private fun desktopPreferencesMap(): WritableMap {
-    val layout = desktopPreferences.getString(KEY_DESKTOP_LAYOUT, null)
-      ?.takeIf { it in VALID_DESKTOP_LAYOUTS } ?: DEFAULT_DESKTOP_LAYOUT
     val themeId = desktopPreferences.getString(KEY_DESKTOP_THEME_ID, null)
       ?.takeIf { it in VALID_DESKTOP_THEMES } ?: DEFAULT_DESKTOP_THEME_ID
     val custom = currentCustomWallpaper()
@@ -647,7 +640,6 @@ class HorusDeviceModule(
       ?.takeIf { it in VALID_WALLPAPER_MODES && (it != WALLPAPER_MODE_CUSTOM || custom != null) }
       ?: DEFAULT_DESKTOP_WALLPAPER_MODE
     return Arguments.createMap().apply {
-      putString(KEY_DESKTOP_LAYOUT, layout)
       putString(KEY_DESKTOP_THEME_ID, themeId)
       putString(KEY_DESKTOP_WALLPAPER_MODE, wallpaperMode)
       if (custom != null) {
@@ -729,15 +721,12 @@ class HorusDeviceModule(
     private const val KEY_GITHUB_REPOSITORY_CACHE_FETCHED_AT = "fetchedAtMs"
     // About 40 chars per repository: thousands of repositories, still a small file.
     private const val MAX_GITHUB_REPOSITORY_CACHE_CHARS = 256 * 1024
-    private const val KEY_DESKTOP_LAYOUT = "layout"
     private const val KEY_DESKTOP_THEME_ID = "themeId"
     private const val KEY_DESKTOP_WALLPAPER_MODE = "wallpaperMode"
-    private const val DEFAULT_DESKTOP_LAYOUT = "mac"
     private const val DEFAULT_DESKTOP_THEME_ID = "horus"
     private const val DEFAULT_DESKTOP_WALLPAPER_MODE = "theme"
     private const val KEY_LOW_MEMORY_MODE = "lowMemoryMode"
     private const val KEY_AUTO_HIBERNATE_IDLE = "autoHibernateIdle"
-    private val VALID_DESKTOP_LAYOUTS = setOf("mac", "xp")
     private val VALID_DESKTOP_THEMES = setOf("horus", "matte-black", "tokyo-night", "kanagawa")
     private const val WALLPAPER_MODE_CUSTOM = "custom"
     private const val KEY_CUSTOM_WALLPAPER = "customWallpaper"
