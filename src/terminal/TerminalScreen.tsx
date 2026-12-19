@@ -44,6 +44,7 @@ import type {TerminalToolchainTarget} from '../native/NativeTerminalRuntime';
 import {findGithubDeviceCode, findGithubDeviceLoginUrl} from '../projects/githubDeviceLogin';
 import type {TrustedSessionOperation, TrustedSessionSnapshot} from './session/sessionContract';
 import {openTrustedTerminalLink} from './terminalLinks';
+import {createTerminalTitleThrottle} from './terminalTitle';
 import {BrandMark} from './BrandMark';
 import {toolchainInstallLabel} from './toolchainLabels';
 import {nextRequestId} from './terminalRequestId';
@@ -94,6 +95,8 @@ export type TerminalScreenProps = Readonly<{
   embedded?: boolean;
   theme?: ThemeTokens;
   onSessionStarted?: (sessionId: string) => void;
+  /** The running program's OSC 0/2 window title, throttled; "" when it has none. */
+  onTitleChange?: (title: string) => void;
   readOomSummary?: (sessionId: string) => Promise<string | undefined>;
 }>;
 
@@ -235,7 +238,7 @@ const TerminalHeader = React.memo(function TerminalHeaderView({embedded = false,
 });
 
 
-export function TerminalScreen({client: providedClient, runtime = undefined, onBack, onGithubDeviceLogin, onHome, sessionCommand, completionMarker, onCompletion, onCommandFailure, onCommandFailureOutput, frozenOutput, existingSessionId, otherWindowSessionIds, runtimeReady = false, sizeWaitMs = SESSION_SIZE_WAIT_MS, stopSessionOnUnmount = true, toolchain = 'shell', embedded = false, theme, onSessionStarted, readOomSummary}: TerminalScreenProps): React.JSX.Element {
+export function TerminalScreen({client: providedClient, runtime = undefined, onBack, onGithubDeviceLogin, onHome, sessionCommand, completionMarker, onCompletion, onCommandFailure, onCommandFailureOutput, frozenOutput, existingSessionId, otherWindowSessionIds, runtimeReady = false, sizeWaitMs = SESSION_SIZE_WAIT_MS, stopSessionOnUnmount = true, toolchain = 'shell', embedded = false, theme, onSessionStarted, onTitleChange, readOomSummary}: TerminalScreenProps): React.JSX.Element {
   const mountedFrozenOutput = React.useRef(frozenOutput).current;
   const [viewport, setViewport] = React.useState({width: 0, height: 0});
   const viewportRef = React.useRef(viewport);
@@ -293,6 +296,10 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const borderColor = theme?.borderSolid ?? uiColors.border;
   const onSessionStartedRef = React.useRef(onSessionStarted);
   onSessionStartedRef.current = onSessionStarted;
+  const onTitleChangeRef = React.useRef(onTitleChange);
+  onTitleChangeRef.current = onTitleChange;
+  const [titleThrottle] = React.useState(() => createTerminalTitleThrottle(title => onTitleChangeRef.current?.(title)));
+  React.useEffect(() => () => titleThrottle.cancel(), [titleThrottle]);
   const readOomSummaryRef = React.useRef(readOomSummary);
   readOomSummaryRef.current = readOomSummary;
   const startGenerationRef = React.useRef(0);
@@ -1479,6 +1486,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
                 searchQuery={searchOpen ? searchQuery : ''}
                 searchStepRequest={searchStepRequest}
                 onSearchState={setSearchState}
+                onTitleChange={titleThrottle.push}
                 onCellWidth={measureCellWidth}
                 onLinkPress={openTerminalLink}
                 onSwipe={handleOutputSwipe}

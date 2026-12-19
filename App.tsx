@@ -3,6 +3,7 @@ import {AppState, Linking} from 'react-native';
 import {activateRootfs, importRootfs, installRootfs, readProvisionProgress, readTerminalRuntimeStatus} from './src/terminal/runtimeStatus';
 import {rootfsForDistro} from './src/terminal/distroContract';
 import {TerminalScreen} from './src/terminal/TerminalScreen';
+import {terminalWindowSubtitle} from './src/terminal/terminalTitle';
 import {buildZshCommand, buildZshScriptCommand, shellQuote} from './src/terminal/commandFactory';
 import {TerminalSessionClient} from './src/terminal/session/sessionClient';
 import type {ActiveTerminalSession} from './src/terminal/session/sessionContract';
@@ -104,6 +105,8 @@ type ManagedWindow = Readonly<{
   kind: DesktopWindowKind;
   title: string;
   subtitle?: string;
+  /** OSC 0/2 title set by the program in a terminal window; shown instead of [subtitle] while non-empty. */
+  terminalTitle?: string;
   eyebrow?: string;
   icon: DesktopWindowIcon;
   toolchain?: TerminalToolchainTarget;
@@ -166,11 +169,12 @@ function toWindowEntry(
 ): DesktopWindowEntry {
   const effectiveState: DesktopWindowState =
     win.id === activeWindowId ? 'active' : win.state === 'hibernated' ? 'hibernated' : 'minimized';
+  const subtitle = terminalWindowSubtitle(win.subtitle, win.terminalTitle);
   return {
     id: win.id,
     kind: win.kind,
     title: win.title,
-    ...(win.subtitle !== undefined ? {subtitle: win.subtitle} : {}),
+    ...(subtitle !== undefined ? {subtitle} : {}),
     icon: win.icon,
     ...(win.toolchain !== undefined ? {toolchain: win.toolchain} : {}),
     ...(win.sessionId !== undefined ? {sessionId: win.sessionId} : {}),
@@ -867,6 +871,16 @@ function AppContent(): React.JSX.Element {
         }
         return {...win, filesLocation: location};
       }),
+    );
+  }, []);
+
+  const handleTerminalTitleChange = React.useCallback((windowId: string, title: string) => {
+    setWindows(current =>
+      current.map(win =>
+        win.id === windowId && (win.terminalTitle ?? '') !== title
+          ? {...win, terminalTitle: title}
+          : win,
+      ),
     );
   }, []);
 
@@ -1791,6 +1805,7 @@ function AppContent(): React.JSX.Element {
           embedded
           theme={theme}
           onSessionStarted={sessionId => handleSessionStarted(activeWindow.id, sessionId)}
+          onTitleChange={title => handleTerminalTitleChange(activeWindow.id, title)}
           readOomSummary={readOomSummary}
           onBack={completionPending ? undefined : leaveActiveTerminal}
           onGithubDeviceLogin={openGithubLoginBrowser}

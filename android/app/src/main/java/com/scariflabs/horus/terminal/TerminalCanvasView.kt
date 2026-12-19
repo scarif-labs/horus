@@ -154,6 +154,7 @@ class TerminalCanvasView(context: Context) : View(context) {
   private var cursorBlinkAnchorAt = 0L
   private var lastBellCount = -1
   private var lastBellHapticAt = 0L
+  private var lastTitle: String? = null
   private var cachedBaselineFontSize = -1f
   private var cachedBaselineRowHeight = -1f
   private var cachedBaselineOffset = 0f
@@ -321,6 +322,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     cursorBlinkAnchorAt = 0L
     lastBellCount = -1
     lastBellHapticAt = 0L
+    lastTitle = null
     following = true
     scrollTop = 0.0
     alternateOffset = 0.0
@@ -671,6 +673,10 @@ class TerminalCanvasView(context: Context) : View(context) {
         lastBellHapticAt = now
         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
       }
+    }
+    if (frame.title != lastTitle) {
+      lastTitle = frame.title
+      emit(EVENT_TITLE, true, Arguments.createMap().apply { putString("title", frame.title) })
     }
     if (frame.selectionBounds != null) pendingSelectionBounds = null
     if (frame.searchJumpSerial != lastSearchJumpSerial) {
@@ -2312,6 +2318,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     const val EVENT_SELECTION = "topTerminalSelection"
     const val EVENT_FONT_SCALE = "topTerminalFontScale"
     const val EVENT_SEARCH_STATE = "topTerminalSearchState"
+    const val EVENT_TITLE = "topTerminalTitle"
 
     private const val NATIVE_CURSOR_HIDE_GRACE_MS = 120L
     private const val CURSOR_BLINK_MS = 530L

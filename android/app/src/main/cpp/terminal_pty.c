@@ -528,6 +528,8 @@ typedef struct {
   atomic_bool render_hold;
   atomic_uint_fast32_t bell_count;
   atomic_int progress_packed;
+  /* Set when OSC 0/2 or a full reset changes the window title; cleared by nativeEnginePollTitle. */
+  atomic_bool title_dirty;
 } SessionEngine;
 
 /* Longest grapheme text stored for one cell; the frame keeps the length in a byte. */
@@ -693,6 +695,19 @@ static void on_bell(GhosttyTerminal term, void *userdata) {
   }
 }
 
+static void on_title_changed(GhosttyTerminal term, void *userdata) {
+  (void)term;
+  SessionEngine *engine = (SessionEngine *)userdata;
+  if (engine) {
+    atomic_store_explicit(&engine->title_dirty, true, memory_order_release);
+  }
+}
+
+/* A full reset (RIS) clears the title without calling on_title_changed. */
+static void on_terminal_reset(GhosttyTerminal term, void *userdata) {
+  on_title_changed(term, userdata);
+}
+
 static void on_progress_report(GhosttyTerminal term, void *userdata, const GhosttyTerminalProgressReport *report) {
   (void)term;
   SessionEngine *engine = (SessionEngine *)userdata;
@@ -846,6 +861,8 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEngineCreate(
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void *)on_write_pty);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_BELL, (const void *)on_bell);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT, (const void *)on_progress_report);
+  ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, (const void *)on_title_changed);
+  ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_RESET, (const void *)on_terminal_reset);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, (const void *)on_color_scheme);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_XTVERSION, (const void *)on_xtversion);
   ghostty_terminal_set(engine->terminal, GHOSTTY_TERMINAL_OPT_RENDER_HOLD, (const void *)on_render_hold);
@@ -1498,6 +1515,31 @@ Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEnginePollClipboard(
     free(engine->clipboard_data);
     engine->clipboard_data = NULL;
     engine->clipboard_len = 0;
+  }
+  pthread_mutex_unlock(&engine->lock);
+  return result;
+}
+
+/*
+ * Returns the window title (OSC 0/2) when it changed since the last poll,
+ * "" when it was cleared, or NULL when it is unchanged.
+ */
+JNIEXPORT jstring JNICALL
+Java_com_scariflabs_horus_terminal_TerminalPtyJni_nativeEnginePollTitle(
+    JNIEnv *env, jclass clazz, jlong handle) {
+  (void)clazz;
+  SessionEngine *engine = (SessionEngine *)(uintptr_t)handle;
+  if (!engine) return NULL;
+  if (!atomic_exchange_explicit(&engine->title_dirty, false, memory_order_acq_rel)) return NULL;
+
+  pthread_mutex_lock(&engine->lock);
+  GhosttyString title = {0};
+  jstring result = NULL;
+  if (ghostty_terminal_get(engine->terminal, GHOSTTY_TERMINAL_DATA_TITLE, &title) == GHOSTTY_SUCCESS &&
+      title.ptr && title.len > 0) {
+    result = utf8_to_jstring(env, (const uint8_t *)title.ptr, title.len);
+  } else {
+    result = (*env)->NewStringUTF(env, "");
   }
   pthread_mutex_unlock(&engine->lock);
   return result;

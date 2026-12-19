@@ -214,6 +214,24 @@ class NativeTerminalViewportTest {
   }
 
   @Test
+  fun oscWindowTitleReachesTheFrameAndClearsOnReset() {
+    val engine = NativeTerminalEngine("s-title", 4, 30) { _, _ -> }
+    try {
+      assertEquals("", engine.currentFrame().title)
+      assertTrue(engine.enqueue(1L, "\u001b]0;build ✓\u0007A".toByteArray(StandardCharsets.UTF_8)))
+      awaitFrame(engine) { it.title == "build ✓" }
+      // A title-only change still publishes a frame.
+      assertTrue(engine.enqueue(2L, "\u001b]2;vim notes.md\u001b\\".toByteArray(StandardCharsets.UTF_8)))
+      awaitFrame(engine) { it.title == "vim notes.md" }
+      // RIS clears the title without a title-changed callback.
+      assertTrue(engine.enqueue(3L, "\u001bcB".toByteArray(StandardCharsets.UTF_8)))
+      awaitFrame(engine) { it.title == "" && it.lines.any { row -> row.text.firstOrNull() == "B" } }
+    } finally {
+      engine.close()
+    }
+  }
+
+  @Test
   fun underlineStylesColorsOverlineBellAndFocusReportWorkNatively() {
     val engine = NativeTerminalEngine("s-pass2", 4, 30) { _, _ -> }
     try {
