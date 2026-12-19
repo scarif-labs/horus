@@ -285,6 +285,21 @@ export function parseMemoryPolicy(
   };
 }
 
+/**
+ * Free memory just before the kill, estimated as what was free afterwards minus
+ * what the killed process had held. Below this, SIGKILL reads as a low-memory kill.
+ */
+export const LOW_MEMORY_HEADROOM_BYTES = 384 * ONE_MIB;
+
+/**
+ * A SIGKILL alone is not OOM evidence (`kill -9` gives the same exit 137), so
+ * only call it a low-memory exit when the post-mortem reading shows pressure.
+ */
+function memoryWasTight(peakRssBytes: number, availMemoryBytes: number | undefined): boolean {
+  if (availMemoryBytes === undefined) return false;
+  return availMemoryBytes - peakRssBytes < LOW_MEMORY_HEADROOM_BYTES;
+}
+
 export function parseOomExitDiagnostic(value: unknown): OomExitDiagnostic | null {
   if (!isRecord(value)) return null;
   if (value.status === 'none' || value.status === 'error') return null;
@@ -335,9 +350,9 @@ export function parseOomExitDiagnostic(value: unknown): OomExitDiagnostic | null
   const likelyOom =
     typeof value.likelyOom === 'boolean'
       ? value.likelyOom
-      : exitCode === 137 ||
-        signal === 'sigkill' ||
-        (exitReason !== undefined && /oom|low_memory|lmk/i.test(exitReason));
+      : (exitReason !== undefined && /oom|low_memory|lmk/i.test(exitReason)) ||
+        ((exitCode === 137 || signal === 'sigkill') &&
+          memoryWasTight(peakRssBytes, availMemoryBytes));
 
   return {
     ...(sessionId === undefined ? {} : {sessionId}),

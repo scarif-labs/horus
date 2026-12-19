@@ -23,6 +23,10 @@ export function appExitedCleanly(exit: AppExit): boolean {
 
 function exitDetail(exit: AppExit): string | undefined {
   if (exit.signal !== undefined) return `Stopped by ${exit.signal}`;
+  // Shells report a fatal signal N as exit code 128 + N (137 = SIGKILL).
+  if (exit.exitCode !== undefined && exit.exitCode > 128 && exit.exitCode <= 128 + 64) {
+    return `Exit code ${exit.exitCode} · killed (signal ${exit.exitCode - 128})`;
+  }
   if (exit.exitCode !== undefined && exit.exitCode !== 0) return `Exit code ${exit.exitCode}`;
   return undefined;
 }

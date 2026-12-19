@@ -4,6 +4,7 @@ import ReactTestRenderer from 'react-test-renderer';
 import {
   DEFAULT_DESKTOP_PREFERENCES,
   DEFAULT_MEMORY_POLICY,
+  parseOomExitDiagnostic,
   pickWallpaper,
   readDesktopPreferences,
   readLastOomDiagnostic,
@@ -347,6 +348,40 @@ describe('desktopPreferences native bridge', () => {
       }),
     };
     await expect(readLastOomDiagnostic('sess-42')).resolves.toBeNull();
+  });
+});
+
+describe('parseOomExitDiagnostic low-memory evidence', () => {
+  const base = {sessionId: 'sess-1', toolchain: 'shell', reason: 'process_exit', recordedAtMs: 100};
+
+  test('a plain kill -9 with plenty of free memory is not a low-memory exit', () => {
+    // Round-1 bug 7: idle shell, 4 MB peak, 1616 MB free after `kill -9 $$`.
+    expect(parseOomExitDiagnostic({
+      ...base,
+      exitCode: 137,
+      vmHwmBytes: 4 * ONE_MIB,
+      memAvailableBytes: 1616 * ONE_MIB,
+    })?.likelyOom).toBe(false);
+    expect(parseOomExitDiagnostic({...base, signal: 'SIGKILL', vmHwmBytes: 4 * ONE_MIB, memAvailableBytes: 900 * ONE_MIB})?.likelyOom).toBe(false);
+  });
+
+  test('a SIGKILL without a memory reading is not called a low-memory exit', () => {
+    expect(parseOomExitDiagnostic({...base, exitCode: 137, vmHwmBytes: 600 * ONE_MIB})?.likelyOom).toBe(false);
+  });
+
+  test('a SIGKILL while free memory was tight is a low-memory exit', () => {
+    expect(parseOomExitDiagnostic({...base, exitCode: 137, vmHwmBytes: 4 * ONE_MIB, memAvailableBytes: 150 * ONE_MIB})?.likelyOom).toBe(true);
+    // The killed process freed its memory: 900 MB free after a 700 MB process died leaves ~200 MB before.
+    expect(parseOomExitDiagnostic({...base, exitCode: 137, vmHwmBytes: 700 * ONE_MIB, memAvailableBytes: 900 * ONE_MIB})?.likelyOom).toBe(true);
+  });
+
+  test('an LMK exit reason or a native verdict wins over the memory reading', () => {
+    expect(parseOomExitDiagnostic({...base, reason: 'LOW_MEMORY', exitCode: 137, memAvailableBytes: 1616 * ONE_MIB})?.likelyOom).toBe(true);
+    expect(parseOomExitDiagnostic({...base, exitCode: 137, memAvailableBytes: 1616 * ONE_MIB, likelyOom: true})?.likelyOom).toBe(true);
+  });
+
+  test('a non-kill abnormal exit is not a low-memory exit', () => {
+    expect(parseOomExitDiagnostic({...base, exitCode: 1, memAvailableBytes: 50 * ONE_MIB})?.likelyOom).toBe(false);
   });
 });
 
