@@ -238,6 +238,8 @@ class ProotSessionLauncherTest {
       assertTrue(zshrc.readText().contains(ProotSessionLauncher.ZSHRC_BEGIN))
       assertTrue(zshrc.readText().contains("PROMPT=$'%{\\e[0;34m%}%B┌─["))
       assertTrue(zshrc.readText().contains("export PATH=\"\$HOME/.local/bin:/usr/local/bin:"))
+      assertTrue(zshrc.readText().contains("typeset -U path PATH"))
+      assertTrue(zshrc.readText().contains("command claude --messaging-socket-path"))
       assertTrue(zshrc.readText().contains("umask 0002"))
       assertTrue(zshrc.readText().contains(ProotSessionLauncher.ZSH_EXIT_SCRIPT))
       // A stray ^S must not freeze the terminal.
@@ -2099,6 +2101,33 @@ class ProotSessionLauncherTest {
       assertFalse(harness.environment.contains("HORUS_ROOT_HELPER=1"))
       assertFalse(harness.argv.contains("${File(hostDev, "pts").absolutePath}:/dev/pts"))
       assertFalse(sudo.exists())
+      val installer = File(rootfs, ProotSessionLauncher.GUEST_AGENT_INSTALLER_PATH.trimStart('/'))
+      // A harness session never gets the agent commands; it is the agent.
+      assertFalse(installer.exists())
+
+      // The user's own terminal gets the agent commands before any app install.
+      launcher.toolchainSessionLaunchSpec(
+        rootfs, home, guestUsername = "nefer", target = TerminalRuntimeContract.TOOLCHAIN_TARGET_SHELL, rootHelper = true, provision = false,
+      )
+      assertTrue(installer.isFile && installer.canExecute())
+      for (agent in listOf("claude", "codex", "opencode")) {
+        val stub = File(rootfs, "usr/local/bin/$agent")
+        assertTrue("$agent stub is not executable", stub.isFile && stub.canExecute())
+        assertEquals("#!/bin/sh\n# horus-agent-stub\nexec ${ProotSessionLauncher.GUEST_AGENT_INSTALLER_PATH} $agent \"\$@\"\n", stub.readText())
+      }
+      // The SSH login writes the same installer.
+      val remoteScript = launcher.remoteAccessLaunchSpec(rootfs, home, workspaceDir = null, guestUsername = "nefer").argv
+        .first { it.contains("<<'HORUS_INSTALLER'") }
+      assertEquals(
+        remoteScript.substringAfter("<<'HORUS_INSTALLER'\n").substringBefore("\nHORUS_INSTALLER") + "\n",
+        installer.readText(),
+      )
+      // A real install someone put in /usr/local/bin is kept.
+      File(rootfs, "usr/local/bin/opencode").writeText("#!/bin/sh\necho mine\n")
+      launcher.toolchainSessionLaunchSpec(
+        rootfs, home, guestUsername = "nefer", target = TerminalRuntimeContract.TOOLCHAIN_TARGET_SHELL, rootHelper = true, provision = false,
+      )
+      assertEquals("#!/bin/sh\necho mine\n", File(rootfs, "usr/local/bin/opencode").readText())
 
       val claudeHome = File(base, "harness-homes/claude").apply { mkdirs() }
       val own = launcher.toolchainSessionLaunchSpec(
