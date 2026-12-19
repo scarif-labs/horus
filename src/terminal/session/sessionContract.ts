@@ -292,9 +292,12 @@ export function encodeBase64(bytes: Uint8Array): string {
   return out;
 }
 
+/** More open windows than this can't exist; a longer exclusion list is malformed. */
+const TERMINAL_SESSION_MAX_EXCLUDED_IDS = 32;
+
 export function buildStartSessionRequest(
   requestId: string,
-  options?: {rows?: number; columns?: number; command?: string; toolchain?: TerminalToolchainTarget; countsAgainstSessionLimit?: boolean},
+  options?: {rows?: number; columns?: number; command?: string; toolchain?: TerminalToolchainTarget; countsAgainstSessionLimit?: boolean; excludeSessionIds?: readonly string[]},
 ): StartSessionRequest | null {
   if (!isValidRequestId(requestId)) return null;
   const rows = options?.rows ?? TERMINAL_SESSION_DEFAULT_ROWS;
@@ -308,6 +311,11 @@ export function buildStartSessionRequest(
   }
   if (options?.toolchain !== undefined && !TERMINAL_TOOLCHAIN_TARGETS.includes(options.toolchain)) return null;
   if (options?.countsAgainstSessionLimit !== undefined && typeof options.countsAgainstSessionLimit !== 'boolean') return null;
+  const excluded = options?.excludeSessionIds;
+  if (excluded !== undefined &&
+    (excluded.length > TERMINAL_SESSION_MAX_EXCLUDED_IDS || !excluded.every(isValidTerminalSessionId))) {
+    return null;
+  }
   return {
     requestId,
     rows,
@@ -315,6 +323,7 @@ export function buildStartSessionRequest(
     ...(options?.command === undefined ? {} : {command: options.command}),
     ...(options?.toolchain === undefined ? {} : {toolchain: options.toolchain}),
     ...(options?.countsAgainstSessionLimit === undefined ? {} : {countsAgainstSessionLimit: options.countsAgainstSessionLimit}),
+    ...(excluded === undefined || excluded.length === 0 ? {} : {excludeSessionIds: [...excluded]}),
   };
 }
 

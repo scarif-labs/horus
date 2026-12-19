@@ -48,6 +48,7 @@ object TerminalSessionServiceProtocol {
   const val KEY_COMMAND = "command"
   const val KEY_TARGET = "target"
   const val KEY_COUNTS_AGAINST_SESSION_LIMIT = "countsAgainstSessionLimit"
+  const val KEY_EXCLUDE_SESSION_IDS = "excludeSessionIds"
   const val KEY_SESSIONS = "sessions"
   const val KEY_STARTED_AT_MS = "startedAtMs"
   const val KEY_BYTES = "bytes"

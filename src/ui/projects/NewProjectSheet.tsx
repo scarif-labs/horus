@@ -57,7 +57,12 @@ export function NewProjectSheet({
 
   const folderAlreadyExists =
     folderValidation.valid && localProjectNames.has(folderValidation.name);
-  const showFolderError = folderTouched && !folderValidation.valid;
+  // A space or slash can never become valid, so say so while typing; "." and
+  // ".." may still be the start of a name like ".config".
+  const folderDraftTrimmed = folderDraft.trim();
+  const folderInvalidWhileTyping =
+    folderDraftTrimmed.length > 0 && folderDraftTrimmed !== '.' && folderDraftTrimmed !== '..';
+  const showFolderError = (folderTouched || folderInvalidWhileTyping) && !folderValidation.valid;
 
   const isCredentialUrl = !urlValidation.valid && urlValidation.reason === 'credentials';
   const showUrlError = isCredentialUrl || (urlTouched && !urlValidation.valid);
@@ -89,8 +94,7 @@ export function NewProjectSheet({
     onCloneRepo(check.url, check.repoName);
   }, [onCloneRepo, urlDraft]);
 
-  const folderPrimaryDisabled =
-    folderDraft.trim().length === 0 || (folderTouched && !folderValidation.valid);
+  const folderPrimaryDisabled = folderDraftTrimmed.length === 0 || showFolderError;
   const urlPrimaryDisabled =
     urlDraft.trim().length === 0 ||
     isCredentialUrl ||

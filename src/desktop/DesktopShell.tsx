@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import {readDeviceSnapshot, type DeviceSnapshot} from '../device/deviceSnapshot';
 import {DISTRO_NAMES, type ProfileUser} from '../profile/profileStore';
@@ -309,6 +310,11 @@ export function DesktopShell({
     setMenuOpen(open => !open);
   }, []);
 
+  const closeMenu = React.useCallback(() => setMenuOpen(false), []);
+
+  // The popover is not a Modal, so without this Back would leave the app.
+  useHardwareBack(menuOpen, closeMenu);
+
   const handleMinimizeActiveWindow = React.useCallback(
     (windowId: string) => {
       lastWindowDismissAtRef.current = Date.now();
@@ -365,6 +371,11 @@ export function DesktopShell({
   // wallpaper peek. Minimize/close in the titlebar returns to the desktop.
   const activeWindowFullscreen = activeWindow?.kind === 'terminal';
 
+  // Landscape typing: the keyboard takes most of the height, so the status bar
+  // and titlebar give their rows back to the terminal until it closes.
+  const {width: screenWidth, height: screenHeight} = useWindowDimensions();
+  const typingInLandscape = keyboardVisible && activeWindowFullscreen && screenWidth > screenHeight;
+
   const bottomChromeHeight =
     keyboardVisible || activeWindowFullscreen ? 0 : MAC_DOCK_HEIGHT;
 
@@ -373,7 +384,7 @@ export function DesktopShell({
 
   return (
     <>
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle="light-content" hidden={typingInLandscape} />
       <WallpaperBackdrop testID={testID ?? 'desktop-shell'}>
         <View
           accessibilityElementsHidden={activeWindow !== undefined}
@@ -415,6 +426,7 @@ export function DesktopShell({
               bottomOffset={bottomChromeHeight}
               canClose={canCloseActiveWindow}
               canMinimize={canMinimizeActiveWindow}
+              chromeless={typingInLandscape}
               fullscreen={activeWindowFullscreen}
               icon={activeWindow.icon}
               onClose={() => handleCloseActiveWindow(activeWindow.id)}
@@ -530,7 +542,7 @@ export function DesktopShell({
 
         <HorusMenuPopover
           githubAccount={githubAccount}
-          onClose={() => setMenuOpen(false)}
+          onClose={closeMenu}
           onOpenAccount={onOpenAccount}
           onOpenGithub={onOpenGithub}
           onRequestLogout={handleRequestLogout}

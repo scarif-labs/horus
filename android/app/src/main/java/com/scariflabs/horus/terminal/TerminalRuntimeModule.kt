@@ -820,6 +820,11 @@ class TerminalRuntimeModule(
         promise.resolve(sessionError(requestId, "invalid_request"))
         return
       }
+      val excludeSessionIds = excludedSessionIdsField(request)
+      if (excludeSessionIds == null) {
+        promise.resolve(sessionError(requestId, "invalid_request"))
+        return
+      }
       if (request.hasKey("command") && sessionCommand == null) {
         promise.resolve(sessionError(requestId, "invalid_request"))
         return
@@ -844,7 +849,7 @@ class TerminalRuntimeModule(
         "module_start_session request=$requestId target=${toolchainTarget ?: "none"}",
       )
       try {
-        sessionServiceClient.startSession(requestId, rows, columns, sessionCommand, toolchainTarget, countsAgainstSessionLimit) { response ->
+        sessionServiceClient.startSession(requestId, rows, columns, sessionCommand, toolchainTarget, countsAgainstSessionLimit, excludeSessionIds) { response ->
           deliver(promise, sessionStartResponse(response, requestId, rows, columns))
         }
       } catch (error: Exception) {
@@ -1097,6 +1102,21 @@ class TerminalRuntimeModule(
 
   private fun stringField(request: ReadableMap, key: String): String? =
     request.takeIf { it.hasKey(key) && it.getType(key) == ReadableType.String }?.getString(key)
+
+  /** Absent means none; null means a malformed list. */
+  private fun excludedSessionIdsField(request: ReadableMap): List<String>? {
+    val key = TerminalSessionServiceProtocol.KEY_EXCLUDE_SESSION_IDS
+    if (!request.hasKey(key)) return emptyList()
+    if (request.getType(key) != ReadableType.Array) return null
+    val array = request.getArray(key) ?: return null
+    if (array.size() > MAX_EXCLUDED_SESSION_IDS) return null
+    val ids = ArrayList<String>(array.size())
+    for (index in 0 until array.size()) {
+      if (array.getType(index) != ReadableType.String) return null
+      ids += array.getString(index)?.takeIf(TerminalSessionContract::isValidSessionId) ?: return null
+    }
+    return ids
+  }
 
   private fun sessionIdField(request: ReadableMap): String? =
     stringField(request, "sessionId")?.takeIf(TerminalSessionContract::isValidSessionId)
@@ -1998,6 +2018,7 @@ class TerminalRuntimeModule(
     const val GUEST_FILE_IDLE_SECONDS = 30L
     const val GUEST_FILE_QUEUE_CAPACITY = 8
     const val GUEST_FILE_MAX_PATH_COMPONENTS = 16
+    const val MAX_EXCLUDED_SESSION_IDS = 32
     val NATIVE_READY_MARKER_PATTERN = Regex("(?:^|[\\r\\n])HORUS_TOOLCHAIN_READY(?:[\\r\\n]|$)")
   }
 }

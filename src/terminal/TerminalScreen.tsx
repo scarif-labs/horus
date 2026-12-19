@@ -84,6 +84,8 @@ export type TerminalScreenProps = Readonly<{
   /** Captured output for a finished helper command reopened via "Show output". */
   frozenOutput?: string;
   existingSessionId?: string;
+  /** Sessions other windows own; a new start never reattaches to one of them. */
+  otherWindowSessionIds?: readonly string[];
   /** App bootstrap already verified the rootfs and packaged PRoot. */
   runtimeReady?: boolean;
   stopSessionOnUnmount?: boolean;
@@ -233,7 +235,7 @@ const TerminalHeader = React.memo(function TerminalHeaderView({embedded = false,
 });
 
 
-export function TerminalScreen({client: providedClient, runtime = undefined, onBack, onGithubDeviceLogin, onHome, sessionCommand, completionMarker, onCompletion, onCommandFailure, onCommandFailureOutput, frozenOutput, existingSessionId, runtimeReady = false, sizeWaitMs = SESSION_SIZE_WAIT_MS, stopSessionOnUnmount = true, toolchain = 'shell', embedded = false, theme, onSessionStarted, readOomSummary}: TerminalScreenProps): React.JSX.Element {
+export function TerminalScreen({client: providedClient, runtime = undefined, onBack, onGithubDeviceLogin, onHome, sessionCommand, completionMarker, onCompletion, onCommandFailure, onCommandFailureOutput, frozenOutput, existingSessionId, otherWindowSessionIds, runtimeReady = false, sizeWaitMs = SESSION_SIZE_WAIT_MS, stopSessionOnUnmount = true, toolchain = 'shell', embedded = false, theme, onSessionStarted, readOomSummary}: TerminalScreenProps): React.JSX.Element {
   const mountedFrozenOutput = React.useRef(frozenOutput).current;
   const [viewport, setViewport] = React.useState({width: 0, height: 0});
   const viewportRef = React.useRef(viewport);
@@ -280,7 +282,9 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const keyboardVisibleRef = React.useRef(keyboardVisible);
   const lastExpandedViewportRef = React.useRef<TerminalViewport | undefined>(undefined);
   const [transcriptPagerOpen, setTranscriptPagerOpen] = React.useState(false);
-  useWindowDimensions();
+  const {width: screenWidth, height: screenHeight} = useWindowDimensions();
+  // Landscape with the keyboard up leaves little height; one keybar row keeps terminal rows visible.
+  const singleRowKeybar = keyboardVisible && screenWidth > screenHeight;
   const windowTopOffset = useWindowFrameTopOffset();
   const topInset = embedded ? 0 : Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0;
   const keyboardOffset = embedded ? windowTopOffset : topInset;
@@ -356,6 +360,9 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const altTapAt = React.useRef(0);
   const activeSessionRef = React.useRef<string | undefined>(undefined);
   const attachmentRef = React.useRef<TerminalSessionAttachment | undefined>(undefined);
+  // Read at start time only: another window gaining a session must not restart this one.
+  const otherWindowSessionIdsRef = React.useRef(otherWindowSessionIds);
+  otherWindowSessionIdsRef.current = otherWindowSessionIds;
   const lastOutputSeqRef = React.useRef(0);
   const isAttachedRef = React.useRef(false);
   const appStateRef = React.useRef(AppState.currentState);
@@ -715,6 +722,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
         // Clone, login, and logout terminals are short helper commands that
         // end on their own; they must not take the slot of the app they open.
         ...(completionMarker === undefined ? {} : {countsAgainstSessionLimit: false}),
+        ...(otherWindowSessionIdsRef.current === undefined ? {} : {excludeSessionIds: otherWindowSessionIdsRef.current}),
       });
       if (!mountedRef.current) {
         // App and shell sessions outlive their screen, and the service hands
@@ -1602,6 +1610,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
             onCopyText={openCopyText}
             copyTextDisabled={tuiMouseReporting}
             running={running}
+            singleRow={singleRowKeybar}
             toolchain={toolchain}
             transcriptPagerOpen={transcriptPagerOpen}
           />}

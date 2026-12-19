@@ -47,6 +47,8 @@ type TerminalReturnHalfProps = Readonly<{
   onPress: () => void;
   pressed: boolean;
   setPressed: (pressed: boolean) => void;
+  /** Drawn as a whole key with no upper half above it. */
+  standalone?: boolean;
 }>;
 
 /**
@@ -80,7 +82,7 @@ function TerminalReturnUpperHalf({disabled, onPress, pressed, setPressed}: Termi
   );
 }
 
-function TerminalReturnLowerHalf({disabled, onPress, pressed, setPressed}: TerminalReturnHalfProps): React.JSX.Element {
+function TerminalReturnLowerHalf({disabled, onPress, pressed, setPressed, standalone = false}: TerminalReturnHalfProps): React.JSX.Element {
   return (
     <RNPressable
       accessibilityLabel="Return"
@@ -89,9 +91,9 @@ function TerminalReturnLowerHalf({disabled, onPress, pressed, setPressed}: Termi
       onPress={onPress}
       onPressIn={() => setPressed(true)}
       onPressOut={() => setPressed(false)}
-      style={[styles.returnKeyLower, pressed && styles.returnKeyPressed]}
+      style={[styles.returnKeyLower, standalone && styles.returnKeyStandalone, pressed && styles.returnKeyPressed]}
       testID="terminal-key-return">
-      <View pointerEvents="none" style={styles.returnKeyNotch} testID="terminal-key-return-notch" />
+      {standalone ? null : <View pointerEvents="none" style={styles.returnKeyNotch} testID="terminal-key-return-notch" />}
       {/* An image, not ↵: the UI font draws that glyph below the baseline. */}
       <Image source={RETURN_ICON} style={styles.returnKeyIcon} />
       <Text adjustsFontSizeToFit maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.returnKeyText}>RETURN</Text>
@@ -117,45 +119,70 @@ export type TerminalControlsProps = Readonly<{
   onCopyText?: () => void;
   copyTextDisabled?: boolean;
   running: boolean;
+  /** One row with a plain Return key, for landscape with the keyboard open. */
+  singleRow?: boolean;
   toolchain: TerminalToolchainTarget;
   transcriptPagerOpen: boolean;
 }>;
 
-export const TerminalControls = React.memo(function TerminalControlsView({altActive, ctrlActive, altLocked, ctrlLocked, keyboardVisible, onArrow, onEscape, onKeyboardToggle, onPaste, onReturn, onTerminalKey, onToggleAlt, onToggleCtrl, onToggleTranscriptPager, onCopyText, copyTextDisabled = false, running, toolchain, transcriptPagerOpen}: TerminalControlsProps): React.JSX.Element {
+export const TerminalControls = React.memo(function TerminalControlsView({altActive, ctrlActive, altLocked, ctrlLocked, keyboardVisible, onArrow, onEscape, onKeyboardToggle, onPaste, onReturn, onTerminalKey, onToggleAlt, onToggleCtrl, onToggleTranscriptPager, onCopyText, copyTextDisabled = false, running, singleRow = false, toolchain, transcriptPagerOpen}: TerminalControlsProps): React.JSX.Element {
   const [returnPressed, setReturnPressed] = useReturnKeyPress();
+  const firstRowKeys = (
+    <>
+      <TerminalToolbarButton accessibilityLabel="Escape" disabled={!running} label="ESC" onPress={onEscape} testID="terminal-key-esc" />
+      <TerminalToolbarButton accessibilityLabel="Slash" disabled={!running} label="/" onPress={() => onTerminalKey('/')} testID="terminal-key-slash" />
+      <TerminalToolbarButton accessibilityLabel="Dash" disabled={!running} label="―" onPress={() => onTerminalKey('-')} testID="terminal-key-dash" />
+      <TerminalToolbarButton accessibilityLabel={keyboardVisible ? 'Hide keyboard' : 'Show keyboard'} disabled={!running} icon={keyboardVisible ? KEYBOARD_HIDE_ICON : KEYBOARD_ICON} label="KEYBOARD" onPress={onKeyboardToggle} testID="terminal-keyboard-toggle" />
+      <TerminalToolbarButton accessibilityLabel="Arrow up" disabled={!running} label="↑" onPress={() => onArrow('A')} testID="terminal-key-arrow-up" />
+      <TerminalToolbarButton accessibilityLabel="Paste" disabled={!running} label="PASTE" onPress={onPaste} testID="terminal-key-paste" />
+      {toolchain === 'codex' && running ? (
+        <TerminalToolbarButton
+          accessibilityLabel={transcriptPagerOpen ? 'Close transcript history' : 'Open transcript history'}
+          disabled={!running}
+          label={transcriptPagerOpen ? 'CHAT' : 'HIST'}
+          onPress={onToggleTranscriptPager}
+          testID="terminal-key-transcript-history"
+        />
+      ) : null}
+    </>
+  );
+  const secondRowKeys = (
+    <>
+      <TerminalToolbarButton accessibilityLabel="Tab" disabled={!running} label="TAB" onPress={() => onTerminalKey('\t', false)} testID="terminal-key-tab" />
+      <TerminalToolbarButton accessibilityLabel="Control modifier" active={ctrlActive} locked={ctrlLocked} disabled={!running} label="CTRL" onPress={onToggleCtrl} testID="terminal-key-ctrl" />
+      <TerminalToolbarButton accessibilityLabel="Alt modifier" active={altActive} locked={altLocked} disabled={!running} label="ALT" onPress={onToggleAlt} testID="terminal-key-alt" />
+      <TerminalToolbarButton accessibilityLabel="Arrow left" disabled={!running} label="←" onPress={() => onArrow('D')} testID="terminal-key-arrow-left" />
+      <TerminalToolbarButton accessibilityLabel="Arrow down" disabled={!running} label="↓" onPress={() => onArrow('B')} testID="terminal-key-arrow-down" />
+      <TerminalToolbarButton accessibilityLabel="Arrow right" disabled={!running} label="→" onPress={() => onArrow('C')} testID="terminal-key-arrow-right" />
+      {/* Disabled rather than unmounted while an app owns touches: remounting a key mid-row leaves stale native frames. */}
+      {onCopyText === undefined ? null : <TerminalToolbarButton accessibilityLabel="Copy text from terminal" disabled={!running || copyTextDisabled} label="COPY" onPress={onCopyText} testID="terminal-key-copy-text" />}
+    </>
+  );
+  if (singleRow) {
+    return (
+      <View style={styles.controls}>
+        <View style={styles.controlRow}>
+          <View style={styles.controlRowMain}>
+            {firstRowKeys}
+            {secondRowKeys}
+          </View>
+          <TerminalReturnLowerHalf disabled={!running} onPress={onReturn} pressed={returnPressed} setPressed={setReturnPressed} standalone />
+        </View>
+      </View>
+    );
+  }
   return (
     <View style={styles.controls}>
       <View style={styles.controlRows}>
         <View style={styles.controlRow}>
           <View style={styles.controlRowMain}>
-            <TerminalToolbarButton accessibilityLabel="Escape" disabled={!running} label="ESC" onPress={onEscape} testID="terminal-key-esc" />
-            <TerminalToolbarButton accessibilityLabel="Slash" disabled={!running} label="/" onPress={() => onTerminalKey('/')} testID="terminal-key-slash" />
-            <TerminalToolbarButton accessibilityLabel="Dash" disabled={!running} label="―" onPress={() => onTerminalKey('-')} testID="terminal-key-dash" />
-            <TerminalToolbarButton accessibilityLabel={keyboardVisible ? 'Hide keyboard' : 'Show keyboard'} disabled={!running} icon={keyboardVisible ? KEYBOARD_HIDE_ICON : KEYBOARD_ICON} label="KEYBOARD" onPress={onKeyboardToggle} testID="terminal-keyboard-toggle" />
-            <TerminalToolbarButton accessibilityLabel="Arrow up" disabled={!running} label="↑" onPress={() => onArrow('A')} testID="terminal-key-arrow-up" />
-            <TerminalToolbarButton accessibilityLabel="Paste" disabled={!running} label="PASTE" onPress={onPaste} testID="terminal-key-paste" />
-            {toolchain === 'codex' && running ? (
-              <TerminalToolbarButton
-                accessibilityLabel={transcriptPagerOpen ? 'Close transcript history' : 'Open transcript history'}
-                disabled={!running}
-                label={transcriptPagerOpen ? 'CHAT' : 'HIST'}
-                onPress={onToggleTranscriptPager}
-                testID="terminal-key-transcript-history"
-              />
-            ) : null}
+            {firstRowKeys}
           </View>
           <TerminalReturnUpperHalf disabled={!running} onPress={onReturn} pressed={returnPressed} setPressed={setReturnPressed} />
         </View>
         <View style={styles.controlRow}>
           <View style={styles.controlRowMain}>
-            <TerminalToolbarButton accessibilityLabel="Tab" disabled={!running} label="TAB" onPress={() => onTerminalKey('\t', false)} testID="terminal-key-tab" />
-            <TerminalToolbarButton accessibilityLabel="Control modifier" active={ctrlActive} locked={ctrlLocked} disabled={!running} label="CTRL" onPress={onToggleCtrl} testID="terminal-key-ctrl" />
-            <TerminalToolbarButton accessibilityLabel="Alt modifier" active={altActive} locked={altLocked} disabled={!running} label="ALT" onPress={onToggleAlt} testID="terminal-key-alt" />
-            <TerminalToolbarButton accessibilityLabel="Arrow left" disabled={!running} label="←" onPress={() => onArrow('D')} testID="terminal-key-arrow-left" />
-            <TerminalToolbarButton accessibilityLabel="Arrow down" disabled={!running} label="↓" onPress={() => onArrow('B')} testID="terminal-key-arrow-down" />
-            <TerminalToolbarButton accessibilityLabel="Arrow right" disabled={!running} label="→" onPress={() => onArrow('C')} testID="terminal-key-arrow-right" />
-            {/* Disabled rather than unmounted while an app owns touches: remounting a key mid-row leaves stale native frames. */}
-            {onCopyText === undefined ? null : <TerminalToolbarButton accessibilityLabel="Copy text from terminal" disabled={!running || copyTextDisabled} label="COPY" onPress={onCopyText} testID="terminal-key-copy-text" />}
+            {secondRowKeys}
           </View>
           <TerminalReturnLowerHalf disabled={!running} onPress={onReturn} pressed={returnPressed} setPressed={setReturnPressed} />
         </View>
@@ -177,6 +204,7 @@ const styles = StyleSheet.create({
   modifierButtonTextActive: {color: TERMINAL_BACKGROUND},
   returnKeyUpper: {backgroundColor: TERMINAL_BACKGROUND, borderColor: uiColors.border, borderLeftWidth: 1, borderRightWidth: 1, borderTopWidth: 1, height: 42, width: 72},
   returnKeyLower: {alignItems: 'center', backgroundColor: TERMINAL_BACKGROUND, borderBottomColor: uiColors.border, borderBottomWidth: 1, borderColor: uiColors.border, borderLeftWidth: 1, borderRightWidth: 1, borderTopColor: TERMINAL_BACKGROUND, borderTopWidth: 1, flexDirection: 'row', height: 42, justifyContent: 'center', position: 'relative', width: 96},
+  returnKeyStandalone: {borderTopColor: uiColors.border},
   returnKeyPressed: {backgroundColor: uiColors.accentSurface},
   returnKeyNotch: {backgroundColor: uiColors.border, height: 1, left: 0, position: 'absolute', top: 0, width: 24},
   returnKeyIcon: {height: 18, tintColor: uiColors.accent, width: 18},

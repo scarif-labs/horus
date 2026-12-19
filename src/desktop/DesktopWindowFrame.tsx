@@ -31,6 +31,11 @@ export type DesktopWindowFrameProps = Readonly<{
   bottomOffset?: number;
   /** Edge-to-edge: drops the wallpaper peek, rounded corners, and border. */
   fullscreen?: boolean;
+  /**
+   * Drops the titlebar and status-bar inset. For typing in landscape, where
+   * the keyboard otherwise leaves the terminal no rows at all.
+   */
+  chromeless?: boolean;
   children: React.ReactNode;
   testID?: string;
 }>;
@@ -82,14 +87,16 @@ export function DesktopWindowFrame({
   onClose,
   bottomOffset,
   fullscreen = false,
+  chromeless = false,
   children,
   testID,
 }: DesktopWindowFrameProps): React.JSX.Element {
   const theme = useTheme();
-  const topInset = Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0;
+  const topInset = Platform.OS === 'android' && !chromeless ? StatusBar.currentHeight ?? 0 : 0;
   const resolvedBottomPadding = bottomOffset ?? (fullscreen ? 0 : 6);
   const peek = fullscreen ? 0 : 6;
-  const bodyTopOffset = topInset + peek + TITLEBAR_HEIGHT + (fullscreen ? 0 : 1);
+  const titlebarHeight = chromeless ? 0 : TITLEBAR_HEIGHT;
+  const bodyTopOffset = topInset + peek + titlebarHeight + (fullscreen ? 0 : 1);
 
   return (
     <View
@@ -110,7 +117,7 @@ export function DesktopWindowFrame({
           fullscreen && styles.frameFullscreen,
           {backgroundColor: theme.windowBg, borderColor: theme.border},
         ]}>
-        <View
+        {chromeless ? null : <View
           style={[
             styles.titlebar,
             {backgroundColor: theme.surfaceStrong, borderBottomColor: theme.borderSoft},
@@ -165,7 +172,7 @@ export function DesktopWindowFrame({
               </InteractivePressable>
             ) : null}
           </View>
-        </View>
+        </View>}
 
         <WindowFrameContext.Provider value={true}>
           <WindowFrameOffsetContext.Provider value={bodyTopOffset}>

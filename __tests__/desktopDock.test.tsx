@@ -176,7 +176,7 @@ describe('MacGlassDock', () => {
     await unmount(renderer);
   });
 
-  test('New Session is disabled with a reason once the window limit is reached', async () => {
+  test('New Session is disabled with a reason once the app limit is reached', async () => {
     const onLaunch = jest.fn();
     const renderer = await render(
       <MacGlassDock
@@ -192,7 +192,7 @@ describe('MacGlassDock', () => {
     const newSession = renderer.root.findByProps({testID: 'dock-menu-new-session'});
     expect(newSession.props.disabled).toBe(true);
     expect(textOf(renderer.root.findByProps({testID: 'dock-context-menu-card'}))).toContain(
-      'Window limit reached (2/2)',
+      'App limit reached (2/2)',
     );
     await unmount(renderer);
   });
@@ -322,5 +322,27 @@ describe('coachmark persistence', () => {
     expect(await readMinimizeCoachmarkCount('alpine:horus', null)).toBe(0);
     await recordMinimizeCoachmarkShown('alpine:horus', null);
     expect(await readMinimizeCoachmarkCount('alpine:horus', null)).toBe(1);
+  });
+
+  test('Files, Settings, the picker and napped apps do not use up the app limit', async () => {
+    const renderer = await render(
+      <MacGlassDock
+        maxWindows={2}
+        onFocusWindow={jest.fn()}
+        onLaunch={jest.fn()}
+        windows={[
+          CLAUDE_RECENT,
+          {...CODEX, state: 'hibernated'},
+          {id: 'win-files', kind: 'files', title: 'Files', icon: 'files', state: 'minimized'},
+          {id: 'win-settings', kind: 'settings', title: 'Settings', icon: 'settings', state: 'minimized'},
+          {id: 'win-projects', kind: 'projects', title: 'Claude Code', icon: 'projects', state: 'minimized'},
+        ]}
+      />,
+    );
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findByProps({testID: 'dock-app-claude'}).props.onLongPress();
+    });
+    expect(renderer.root.findByProps({testID: 'dock-menu-new-session'}).props.disabled).toBe(false);
+    await unmount(renderer);
   });
 });

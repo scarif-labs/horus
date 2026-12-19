@@ -144,7 +144,7 @@ export class TerminalSessionClient {
 
   async startSession(
     requestId: string,
-    options?: {rows?: number; columns?: number; command?: string; toolchain?: TerminalToolchainTarget; countsAgainstSessionLimit?: boolean},
+    options?: {rows?: number; columns?: number; command?: string; toolchain?: TerminalToolchainTarget; countsAgainstSessionLimit?: boolean; excludeSessionIds?: readonly string[]},
   ): Promise<TrustedSessionStart> {
     return this.invoke(
       () => buildStartSessionRequest(requestId, options),

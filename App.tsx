@@ -294,6 +294,10 @@ function AppContent(): React.JSX.Element {
   );
   const activeWindowRef = React.useRef(activeWindow);
   activeWindowRef.current = activeWindow;
+  const otherWindowSessionIds = React.useMemo(
+    () => windows.flatMap(win => (win.id !== activeWindowId && win.sessionId !== undefined ? [win.sessionId] : [])),
+    [activeWindowId, windows],
+  );
 
   const dismissHibernationNotice = React.useCallback(() => {
     if (hibernationTimerRef.current !== undefined) {
@@ -1231,6 +1235,16 @@ function AppContent(): React.JSX.Element {
 
   useHardwareBack(route === 'desktop' && activeWindowId !== undefined, handleHardwareBack);
 
+  /** The picker has done its job once a session opens or is switched to; it must not hold a window slot. */
+  const closeProjectsPicker = React.useCallback(() => {
+    setWindows(current => current.filter(win => win.id !== 'win-projects'));
+  }, []);
+
+  const switchFromProjectsPicker = React.useCallback((windowId: string) => {
+    closeProjectsPicker();
+    handleFocusWindow(windowId);
+  }, [closeProjectsPicker, handleFocusWindow]);
+
   const addProject = React.useCallback((name: string) => {
     const directory = workspaceProjectDirectory(name);
     if (directory === undefined || selectedHarness === undefined) return;
@@ -1240,8 +1254,9 @@ function AppContent(): React.JSX.Element {
     setProjects(current => [...current.filter(item => item.path !== directory), project]);
     recordProjectOpened(selectedHarness.toolchain, name);
     setPickerState(prev => ({...prev, folderDraft: '', newSheetOpen: false, selectedKey: projectSelectionKey(project)}));
+    closeProjectsPicker();
     openTerminalWindow(harnessSessionTarget(selectedHarness, name, directory), {cwd: directory});
-  }, [openTerminalWindow, recordProjectOpened, selectedHarness]);
+  }, [closeProjectsPicker, openTerminalWindow, recordProjectOpened, selectedHarness]);
 
   const beginProjectClone = React.useCallback((source: string, name: string, kind: 'github' | 'url') => {
     const directory = workspaceProjectDirectory(name);
@@ -1418,8 +1433,9 @@ function AppContent(): React.JSX.Element {
     if (directory === undefined || selectedHarness === undefined) return;
     setCloneError(undefined);
     recordProjectOpened(selectedHarness.toolchain, project.name);
+    closeProjectsPicker();
     openTerminalWindow(harnessSessionTarget(selectedHarness, project.name, directory), {cwd: directory});
-  }, [beginProjectClone, openTerminalWindow, recordProjectOpened, selectedHarness]);
+  }, [beginProjectClone, closeProjectsPicker, openTerminalWindow, recordProjectOpened, selectedHarness]);
 
   const failPendingCompletion = React.useCallback((marker: string, capturedOutput?: string) => {
     const pending = pendingCompletionRef.current;
@@ -1524,7 +1540,7 @@ function AppContent(): React.JSX.Element {
       selectedKey: projectSelectionKey(project),
     }));
     setPendingCompletion(undefined);
-    setWindows(current => current.filter(candidate => candidate.id !== win?.id));
+    setWindows(current => current.filter(candidate => candidate.id !== win?.id && candidate.id !== 'win-projects'));
     openTerminalWindow(harnessSessionTarget(pending.harness, pending.name, pending.directory), {cwd: pending.directory});
   }, [openGithubAccountWindow, openProjectsWindow, openTerminalWindow, recordProjectOpened, refreshGithubRepositories, selectedHarness, setPendingCompletion]);
 
@@ -1746,7 +1762,7 @@ function AppContent(): React.JSX.Element {
           onRetryClone={handleRetryClone}
           onRetryLocal={() => { void refreshManualWorkspaces(); }}
           onShowCloneOutput={handleFocusWindow}
-          onSwitchToWindow={handleFocusWindow}
+          onSwitchToWindow={switchFromProjectsPicker}
           pickerState={pickerState}
           projects={projects}
           runningSessionsByPath={runningSessionsByPath}
@@ -1783,6 +1799,7 @@ function AppContent(): React.JSX.Element {
           screenTitle={activeWindow.title}
           sessionCommand={activeWindow.command}
           existingSessionId={activeWindow.sessionId}
+          otherWindowSessionIds={otherWindowSessionIds}
           runtimeReady={runtimeReady}
           stopSessionOnUnmount={activeWindow.completionMarker !== undefined}
           toolchain={activeWindow.toolchain ?? 'shell'}

@@ -335,6 +335,8 @@ export type StartSessionRequest = {
   toolchain?: TerminalToolchainTarget;
   /** Bounded background utility PTYs can opt out of the user session quota. */
   countsAgainstSessionLimit?: boolean;
+  /** Running sessions other windows own; the service must not hand one of them back. */
+  excludeSessionIds?: string[];
 };
 
 export type StartSessionResponse = {

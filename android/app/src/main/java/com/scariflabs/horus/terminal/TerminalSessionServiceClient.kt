@@ -114,6 +114,7 @@ class TerminalSessionServiceClient(
     command: String?,
     toolchain: String?,
     countsAgainstSessionLimit: Boolean,
+    excludeSessionIds: List<String>,
     callback: (Bundle) -> Unit,
   ) {
     send(
@@ -125,6 +126,9 @@ class TerminalSessionServiceClient(
         command?.let { putString(TerminalSessionServiceProtocol.KEY_COMMAND, it) }
         toolchain?.let { putString(TerminalSessionServiceProtocol.KEY_TARGET, it) }
         putBoolean(TerminalSessionServiceProtocol.KEY_COUNTS_AGAINST_SESSION_LIMIT, countsAgainstSessionLimit)
+        if (excludeSessionIds.isNotEmpty()) {
+          putStringArrayList(TerminalSessionServiceProtocol.KEY_EXCLUDE_SESSION_IDS, ArrayList(excludeSessionIds))
+        }
       },
       callback,
     )

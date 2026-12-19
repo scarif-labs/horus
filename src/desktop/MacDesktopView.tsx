@@ -39,6 +39,7 @@ import {
   formatUptime,
   formatUserHost,
   mostRecentWindowForAction,
+  runningSessionCount,
   windowsForAction,
   type DesktopLaunchAction,
   type DesktopViewProps,
@@ -172,6 +173,7 @@ export function MacGlassDock({
 
   const menuWindows =
     menu === undefined ? [] : windowsForAction(windows, menu.item.action, activeWindowId);
+  const sessionCount = runningSessionCount(windows);
 
   const renderDockButton = (item: DockAppItem): React.JSX.Element => {
     const indicator = actionWindowIndicator(windows, item.action);
@@ -260,8 +262,8 @@ export function MacGlassDock({
         appLabel={menu?.item.label ?? ''}
         fallbackBottom={MAC_DOCK_HEIGHT + 8}
         newSessionDisabledReason={
-          windows.length >= maxWindows
-            ? `Window limit reached (${windows.length}/${maxWindows})`
+          sessionCount >= maxWindows
+            ? `App limit reached (${sessionCount}/${maxWindows})`
             : undefined
         }
         onClose={() => setMenu(undefined)}
@@ -815,7 +817,7 @@ export function MacDesktopView({
           variant="bar">
           <View style={styles.windowsCountWrap}>
             <Text style={[styles.windowsStripLabel, {color: theme.muted}]}>
-              {`WINDOWS ${windows.length} / ${maxWindows}`}
+              {`APPS ${runningSessionCount(windows)} / ${maxWindows}`}
             </Text>
           </View>
           <View style={[styles.windowsDivider, {backgroundColor: theme.borderSoft}]} />

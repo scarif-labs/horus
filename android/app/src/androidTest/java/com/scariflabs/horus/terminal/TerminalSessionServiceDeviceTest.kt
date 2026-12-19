@@ -51,10 +51,10 @@ class TerminalSessionServiceDeviceTest {
     try {
       repeat(3) { cycle ->
         val first = request { id, callback ->
-          client.startSession(id, 24, 80, "exec /bin/sh", "shell", true, callback)
+          client.startSession(id, 24, 80, "exec /bin/sh", "shell", true, emptyList(), callback)
         }.getString(TerminalSessionServiceProtocol.KEY_SESSION_ID)!!
         val second = request { id, callback ->
-          client.startSession(id, 24, 80, "echo second-$cycle; exec /bin/sh", "shell", true, callback)
+          client.startSession(id, 24, 80, "echo second-$cycle; exec /bin/sh", "shell", true, emptyList(), callback)
         }.getString(TerminalSessionServiceProtocol.KEY_SESSION_ID)!!
         owned += first
         owned += second

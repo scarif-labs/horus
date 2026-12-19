@@ -262,6 +262,14 @@ export function actionWindowIndicator(
   return hasHibernated ? 'hibernated' : 'none';
 }
 
+/**
+ * Sessions counted against "Apps at once": running terminals. Files, Settings
+ * and the project picker hold no session, and a napped app has stopped its own.
+ */
+export function runningSessionCount(windows: readonly DesktopWindowEntry[]): number {
+  return windows.filter(win => win.kind === 'terminal' && win.state !== 'hibernated').length;
+}
+
 function windowRecency(entry: DesktopWindowEntry): number {
   return entry.lastActiveAtMs ?? entry.startedAtMs ?? 0;
 }

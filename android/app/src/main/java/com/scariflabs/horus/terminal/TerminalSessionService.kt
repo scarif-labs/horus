@@ -654,8 +654,13 @@ class TerminalSessionService : Service() {
       "service_start_target request=$requestId target=${toolchainTarget ?: "none"}",
     )
 
+    // Another window owns these; handing one back would put two windows on one session.
+    val excludedSessionIds = data.getStringArrayList(TerminalSessionServiceProtocol.KEY_EXCLUDE_SESSION_IDS)
+      ?.toSet()
+      .orEmpty()
     val recoverable = sessionRecords.values.firstOrNull {
       it.sessionId !in nonCountingSessionIds &&
+        it.sessionId !in excludedSessionIds &&
         it.command == command && it.toolchainTarget == toolchainTarget
     }
     if (recoverable != null) {

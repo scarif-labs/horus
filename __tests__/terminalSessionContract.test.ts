@@ -124,6 +124,23 @@ describe('request builders', () => {
     expect(buildStartSessionRequest('bad id!')).toBeNull();
   });
 
+  it('carries the sessions other windows own so the service will not hand one back', () => {
+    expect(buildStartSessionRequest('req-ex', {command: 'exec zsh', excludeSessionIds: ['s-1-1', 's-1-2']})).toEqual({
+      requestId: 'req-ex',
+      rows: 24,
+      columns: 80,
+      command: 'exec zsh',
+      excludeSessionIds: ['s-1-1', 's-1-2'],
+    });
+    expect(buildStartSessionRequest('req-ex-empty', {excludeSessionIds: []})).toEqual({
+      requestId: 'req-ex-empty',
+      rows: 24,
+      columns: 80,
+    });
+    expect(buildStartSessionRequest('req-ex-bad', {excludeSessionIds: ['bad id!']})).toBeNull();
+    expect(buildStartSessionRequest('req-ex-long', {excludeSessionIds: Array.from({length: 33}, (_, i) => `s-1-${i}`)})).toBeNull();
+  });
+
   it('builds a bounded write request carrying base64 bytes', () => {
     const bytes = new Uint8Array([104, 105, 10]);
     const request = buildWriteSessionInputRequest('req-1', 's-1-1', bytes);

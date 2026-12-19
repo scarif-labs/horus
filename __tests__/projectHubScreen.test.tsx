@@ -264,18 +264,31 @@ describe('ProjectHubScreen (Direction A Open Panel)', () => {
     expect(nameInput().props.maxLength).toBe(48);
     expect(count().props.children).toBe('0/48');
 
+    // "." may become ".config": no error while typing it.
+    await ReactTestRenderer.act(async () => {
+      nameInput().props.onChangeText('.');
+    });
+    expect(exists(renderer, 'project-error')).toBe(false);
+
     // Invalid name with space -> suggestion button fixes it.
     await ReactTestRenderer.act(async () => {
       nameInput().props.onChangeText('my app');
     });
     expect(count().props.children).toBe('6/48');
-    await ReactTestRenderer.act(async () => {
-      nameInput().props.onBlur();
-    });
+    // Shown while typing, before blur, and Create is off.
     expect(renderer.root.findByProps({testID: 'project-error'}).props.children).toContain('No spaces');
+    expect(renderer.root.findByProps({testID: 'project-create'}).props.disabled).toBe(true);
     await press(renderer, 'project-use-suggestion');
     expect(nameInput().props.value).toBe('my-app');
     expect(exists(renderer, 'project-error')).toBe(false);
+
+    await ReactTestRenderer.act(async () => {
+      nameInput().props.onChangeText('../x');
+    });
+    expect(exists(renderer, 'project-error')).toBe(true);
+    await ReactTestRenderer.act(async () => {
+      nameInput().props.onChangeText('my-app');
+    });
 
     await press(renderer, 'project-create');
     expect(onCreateProject).toHaveBeenCalledWith('my-app');
