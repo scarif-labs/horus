@@ -14,6 +14,7 @@ import {isGithubRepositoryListStale, readGithubRepositoryCache, saveGithubReposi
 import {GITHUB_AUTH_LOGIN_COMMAND, openGithubDeviceLoginUrl} from './src/projects/githubDeviceLogin';
 import {
   INITIAL_PROJECT_PICKER_STATE,
+  pickerStateAfterLocalRefresh,
   type ProjectCloneError,
   type ProjectGithubError,
   type ProjectPickerState,
@@ -968,6 +969,9 @@ function AppContent(): React.JSX.Element {
     setPickerState(prev => ({
       ...prev,
       source: initialSource,
+      // Local folders are only listed once the picker is open; until then an
+      // empty local list must not pin the picker to GitHub.
+      sourceAutoGithub: preferGithub && requestedRemote === undefined,
       selectedKey: preferredKey,
       newSheetOpen: false,
     }));
@@ -1395,11 +1399,7 @@ function AppContent(): React.JSX.Element {
       if (manualProjects.length > 0) {
         const localKeys = new Set(manualProjects.map(projectSelectionKey));
         const preferred = pickPreferredLocalKey(manualProjects, selectedHarnessRef.current?.toolchain);
-        setPickerState(prev => {
-          if (prev.source !== 'local') return prev;
-          if (prev.selectedKey !== undefined && localKeys.has(prev.selectedKey)) return prev;
-          return {...prev, selectedKey: preferred};
-        });
+        setPickerState(prev => pickerStateAfterLocalRefresh(prev, localKeys, preferred));
       }
     } catch {
       if (refreshId === manualWorkspaceRefreshRef.current && appMountedRef.current) {

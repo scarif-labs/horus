@@ -474,4 +474,25 @@ describe('formatOomDiagnosticSummary & AppExitedOverlay OOM rendering', () => {
       renderer.unmount();
     });
   });
+
+  test('AppExitedOverlay shows a neutral signal detail for exit 137 without OOM evidence', async () => {
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(
+        React.createElement(AppExitedOverlay, {
+          exit: {exitCode: 137},
+          toolchain: 'shell',
+          onRestart: jest.fn(),
+          onReport: jest.fn(),
+        }),
+      );
+    });
+    expect(renderer.root.findByProps({testID: 'terminal-app-exited-detail'}).props.children).toBe(
+      'Exit code 137 · killed (signal 9)',
+    );
+    expect(renderer.root.findAllByProps({testID: 'terminal-app-exited-oom-box'})).toHaveLength(0);
+    await ReactTestRenderer.act(async () => {
+      renderer.unmount();
+    });
+  });
 });
