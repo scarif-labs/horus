@@ -95,6 +95,9 @@ object TerminalPtyJni {
   /** Polls any OSC 52 clipboard content written by the program. */
   external fun nativeEnginePollClipboard(handle: Long): String?
 
+  /** The OSC 0/2 window title if it changed since the last poll ("" when cleared), else null. */
+  external fun nativeEnginePollTitle(handle: Long): String?
+
   /** Encodes key event per terminal modes; returns escape bytes. */
   external fun nativeEngineEncodeKey(handle: Long, key: Int, mods: Int, action: Int, text: String?): ByteArray?
 

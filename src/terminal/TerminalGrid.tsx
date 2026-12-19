@@ -50,6 +50,8 @@ type Props = Readonly<{
   searchQuery?: string;
   searchStepRequest?: Readonly<{seq: number; older: boolean}>;
   onSearchState?: (state: NativeTerminalSearchState) => void;
+  /** Native sessions only: the program's OSC 0/2 window title ("" when unset). */
+  onTitleChange?: (title: string) => void;
   onCellWidth: (width: number) => void;
   onLayout: (event: LayoutChangeEvent) => void;
   onLinkPress: (url: string) => void;
@@ -261,7 +263,7 @@ export function TerminalGrid(props: Props): React.JSX.Element {
  * A native session: one canvas that draws libghostty frames and handles every
  * touch itself (scroll, fling, wheel, selection, links), so nothing waits on JS.
  */
-function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 80, cellWidth, cellHeight = TERMINAL_CELL_HEIGHT, fontSize = TERMINAL_FONT_SIZE, running, onNativeScreenChange, onFontScale, searchQuery = '', searchStepRequest, onSearchState, onCellWidth, onLayout, onLinkPress, onTap}: Props): React.JSX.Element {
+function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 80, cellWidth, cellHeight = TERMINAL_CELL_HEIGHT, fontSize = TERMINAL_FONT_SIZE, running, onNativeScreenChange, onFontScale, searchQuery = '', searchStepRequest, onSearchState, onTitleChange, onCellWidth, onLayout, onLinkPress, onTap}: Props): React.JSX.Element {
   const nativeScreen = React.useRef<NativeScreenState>({hasContent: false, alternate: false, mouseTracking: false});
   const canvasRef = React.useRef<React.ElementRef<typeof NativeTerminalCanvas>>(null);
   const lastSearchQueryRef = React.useRef('');
@@ -342,6 +344,7 @@ function NativeTerminalGrid({nativeSessionId, nativeRows = 24, nativeColumns = 8
         onTerminalSelection={event => setSelectionActive(event.nativeEvent.active)}
         onTerminalFontScale={onFontScale === undefined ? undefined : event => onFontScale(event.nativeEvent)}
         onTerminalSearchState={onSearchState === undefined ? undefined : event => onSearchState(event.nativeEvent)}
+        onTerminalTitle={onTitleChange === undefined ? undefined : event => onTitleChange(event.nativeEvent.title)}
         style={StyleSheet.absoluteFill}
         testID="terminal-native-canvas"
       />

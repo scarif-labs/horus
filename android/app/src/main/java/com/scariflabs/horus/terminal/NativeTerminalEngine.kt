@@ -393,6 +393,8 @@ internal class NativeTerminalEngine(
     val searchJumpSerial: Int = 0,
     /** Visible search matches packed as 5 ints each: {startX, startY, endX, endY, isSelected}. */
     val searchMatches: IntArray? = null,
+    /** Window title set by OSC 0/2, or "" when the program has not set one. */
+    val title: String = "",
   ) {
     /** Screen row of frame row [index]. */
     fun screenRow(index: Int): Int = viewportTop - overscanAbove + index
@@ -544,6 +546,8 @@ internal class LibghosttyTerminalBackend(
   private var searchIndex = -1
   private var searchTargetRow = -1
   private var searchJumpSerial = 0
+  private var windowTitle = ""
+  private var titleChanged = false
 
   @Volatile override var bracketedPaste = false
     private set
@@ -813,6 +817,11 @@ internal class LibghosttyTerminalBackend(
             val s = TerminalPtyJni.nativeEngineIsSynchronizedOutput(h)
             Triple(r, c, s)
           } ?: return
+          val title = withHandle { h -> TerminalPtyJni.nativeEnginePollTitle(h) }
+          if (title != null && title != windowTitle) {
+            windowTitle = title
+            titleChanged = true
+          }
           if (reply != null && reply.isNotEmpty()) {
             runCatching { inputWriter(sessionId, reply) }
           }
@@ -898,6 +907,7 @@ internal class LibghosttyTerminalBackend(
     // a no-op wake): keep the frame and skip the redraw.
     val frame = syncRender() ?: return
     searchChanged = false
+    titleChanged = false
     publishedFrame = frame
     listeners.forEach { listener -> runCatching { listener() } }
   }
@@ -938,7 +948,7 @@ internal class LibghosttyTerminalBackend(
     val buf = renderBuffer
     for (slot in 0 until HDR_SLOTS) header[slot] = buf.getInt(slot * 4)
     val dirty = header[HDR_DIRTY]
-    if (!forceCells && !searchChanged && dirty == DIRTY_FALSE && lastHeaderValid && header.contentEqualsIgnoringDirty(lastHeader)) {
+    if (!forceCells && !searchChanged && !titleChanged && dirty == DIRTY_FALSE && lastHeaderValid && header.contentEqualsIgnoringDirty(lastHeader)) {
       return null
     }
     header.copyInto(lastHeader)
@@ -1085,6 +1095,7 @@ internal class LibghosttyTerminalBackend(
       searchTargetRow = if (searchActive) searchTargetRow else -1,
       searchJumpSerial = searchJumpSerial,
       searchMatches = visibleSearchMatches,
+      title = windowTitle,
     )
   }
 

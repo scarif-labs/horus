@@ -58,6 +58,8 @@ export type NativeTerminalCanvasProps = ViewProps & Readonly<{
   onTerminalFontScale?: (event: {nativeEvent: NativeTerminalFontScale}) => void;
   /** Sent when native scrollback search match count or selected index changes. */
   onTerminalSearchState?: (event: {nativeEvent: NativeTerminalSearchState}) => void;
+  /** The program's OSC 0/2 window title changed ("" when it has none). */
+  onTerminalTitle?: (event: {nativeEvent: {title: string}}) => void;
 }>;
 
 /** Android's one-view Canvas terminal surface. */

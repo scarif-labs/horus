@@ -154,6 +154,7 @@ class TerminalCanvasView(context: Context) : View(context) {
   private var cursorBlinkAnchorAt = 0L
   private var lastBellCount = -1
   private var lastBellHapticAt = 0L
+  private var lastTitle: String? = null
   private var cachedBaselineFontSize = -1f
   private var cachedBaselineRowHeight = -1f
   private var cachedBaselineOffset = 0f
@@ -321,6 +322,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     cursorBlinkAnchorAt = 0L
     lastBellCount = -1
     lastBellHapticAt = 0L
+    lastTitle = null
     following = true
     scrollTop = 0.0
     alternateOffset = 0.0
@@ -671,6 +673,10 @@ class TerminalCanvasView(context: Context) : View(context) {
         lastBellHapticAt = now
         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
       }
+    }
+    if (frame.title != lastTitle) {
+      lastTitle = frame.title
+      emit(EVENT_TITLE, true, Arguments.createMap().apply { putString("title", frame.title) })
     }
     if (frame.selectionBounds != null) pendingSelectionBounds = null
     if (frame.searchJumpSerial != lastSearchJumpSerial) {
@@ -1964,6 +1970,8 @@ class TerminalCanvasView(context: Context) : View(context) {
     // (foreground, flags) style key, keeping links and plain text batched.
     var linkIndex = 0
     var rowHasDecorations = false
+    // A skin-tone modifier or second flag letter already drawn with the cell before it.
+    var joinedColumn = -1
     // Scrollback rows keep the width they were captured at.
     val columns = min(frameColumns, line.columns)
     drawNativeBackgrounds(canvas, line, columns, defaultBackground, cellWidth, rowTop, rowTop + cellHeight)
@@ -1977,6 +1985,7 @@ class TerminalCanvasView(context: Context) : View(context) {
       val hasUnderline = linked || rawFlags and NativeTerminalEngine.FLAG_UNDERLINE != 0
       val hasOverline = line.hasOverline(column)
       if (hasUnderline || hasOverline) rowHasDecorations = true
+      if (column == joinedColumn) continue
       // Underlines & overlines are drawn as crisp vector passes below so
       // undercurl / double / dotted / dashed and SGR 58 colors work cleanly.
       val cellFlags = rawFlags and NATIVE_TEXT_STYLE_FLAGS
@@ -2014,7 +2023,14 @@ class TerminalCanvasView(context: Context) : View(context) {
         val drewBox = width == 1 && text.length == 1 && cellFlags and NativeTerminalEngine.FLAG_STRIKETHROUGH == 0 &&
           TerminalBoxDrawing.draw(canvas, paint, text[0], column * cellWidth, rowTop, cellWidth, cellHeight, drawColor, density)
         if (!drewBox) {
-          drawNativeText(canvas, text, column * cellWidth, baseline, cellForeground, cellFlags)
+          val joined = NativeEmojiJoin.joinedColumn(line.text, line.width, column, columns)
+          val glyph = if (joined >= 0) {
+            joinedColumn = joined
+            text + line.text[joined]
+          } else {
+            text
+          }
+          drawNativeText(canvas, glyph, column * cellWidth, baseline, cellForeground, cellFlags)
         }
       }
     }
@@ -2048,7 +2064,7 @@ class TerminalCanvasView(context: Context) : View(context) {
 
     fun flushUnderline() {
       if (ulStart < 0 || ulEnd <= ulStart) return
-      drawUnderlineSpan(canvas, ulStart * cellWidth, ulEnd * cellWidth, ulY, stroke, ulStyle, ulColor)
+      drawUnderlineSpan(canvas, ulStart * cellWidth, ulEnd * cellWidth, ulY, rowTop + cellHeight, stroke, ulStyle, ulColor)
       ulStart = -1
     }
 
@@ -2117,6 +2133,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     left: Float,
     right: Float,
     y: Float,
+    cellBottom: Float,
     stroke: Float,
     style: Int,
     color: Int,
@@ -2132,27 +2149,37 @@ class TerminalCanvasView(context: Context) : View(context) {
         canvas.drawLine(left, y + gap * 0.5f, right, y + gap * 0.5f, paint)
       }
       NativeTerminalEngine.UNDERLINE_CURLY -> {
-        val amp = max(1.6f, density * 1.15f)
-        val halfWave = max(3f, density * 2.5f)
+        // A quad curve only reaches half way to its control point, so the
+        // control sits at 2x the wanted peak. The wave centre is lifted when
+        // needed so the lower crests stay inside the cell instead of being
+        // painted over by the next row's background.
+        val amp = max(1.5f, density * 1.3f)
+        val halfWave = max(4f, density * 3f)
+        val centerY = min(y, cellBottom - amp - stroke)
         underlinePath.rewind()
-        underlinePath.moveTo(left, y)
+        underlinePath.moveTo(left, centerY)
         var x = left
         var dir = -1f
         while (x < right) {
           val nextX = min(x + halfWave, right)
           val midX = (x + nextX) * 0.5f
-          underlinePath.quadTo(midX, y + amp * dir, nextX, y)
+          underlinePath.quadTo(midX, centerY + 2f * amp * dir, nextX, centerY)
           x = nextX
           dir = -dir
         }
+        paint.strokeCap = Paint.Cap.ROUND
         canvas.drawPath(underlinePath, paint)
+        paint.strokeCap = Paint.Cap.BUTT
       }
       NativeTerminalEngine.UNDERLINE_DOTTED -> {
-        val step = max(3f, density * 2.2f)
+        // Dots at least as far apart as they are wide, so the line never
+        // reads as a solid underline at phone densities.
+        val dot = max(stroke, density * 1.2f)
+        val step = max(dot * 2f, density * 3f)
         paint.style = Paint.Style.FILL
         var x = left
         while (x < right) {
-          canvas.drawRect(x, y - stroke * 0.5f, min(x + stroke, right), y + stroke * 0.5f, paint)
+          canvas.drawRect(x, y - dot * 0.5f, min(x + dot, right), y + dot * 0.5f, paint)
           x += step
         }
       }
@@ -2301,6 +2328,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     const val EVENT_SELECTION = "topTerminalSelection"
     const val EVENT_FONT_SCALE = "topTerminalFontScale"
     const val EVENT_SEARCH_STATE = "topTerminalSearchState"
+    const val EVENT_TITLE = "topTerminalTitle"
 
     private const val NATIVE_CURSOR_HIDE_GRACE_MS = 120L
     private const val CURSOR_BLINK_MS = 530L

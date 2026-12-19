@@ -136,8 +136,16 @@ describe('TerminalScreen', () => {
     expect(copyText.props.children).toContain('line-0');
     expect(copyText.props.children).toContain(`${wrapped}y\nlast`);
 
-    await ReactTestRenderer.act(async () => { renderer.root.findByProps({testID: 'terminal-copy-text-back'}).props.onPress(); });
+    const focus = jest.spyOn(renderer.root.findByType(TextInput).instance, 'focus').mockClear();
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findByProps({testID: 'terminal-copy-text-back'}).props.onPress();
+      await flushAsync();
+    });
+    await ReactTestRenderer.act(async () => { await flushAsync(); });
     expect(renderer.root.findAllByProps({testID: 'terminal-copy-text-screen'})).toHaveLength(0);
+    // Leaving COPY hands focus back so typing works without another tap.
+    expect(focus).toHaveBeenCalled();
+    expect(renderer.root.findByProps({testID: 'terminal-input'}).props.editable).toBe(true);
     await ReactTestRenderer.act(async () => { renderer.unmount(); await flushAsync(); });
   });
 
