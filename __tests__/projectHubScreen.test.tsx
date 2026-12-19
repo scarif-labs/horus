@@ -3,6 +3,11 @@ import {PixelRatio, Text} from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import {ProjectHubScreen, type ProjectHubScreenProps} from '../src/ui/ProjectHubScreen';
 import {filterProjects, projectRowHeight} from '../src/ui/projects/ProjectList';
+import {
+  INITIAL_PROJECT_PICKER_STATE,
+  pickerStateAfterLocalRefresh,
+  type ProjectPickerState,
+} from '../src/projects/projectTypes';
 
 const noop = () => undefined;
 
@@ -523,6 +528,84 @@ describe('ProjectHubScreen (Direction A Open Panel)', () => {
     await ReactTestRenderer.act(async () => {
       renderer.unmount();
     });
+  });
+
+  test('preselects the last-used folder when switching to This phone from GitHub', async () => {
+    // Round-1 bug 10a: Claude's picker opened on GitHub (folders not listed
+    // yet) and This phone then showed no selection.
+    let state: ProjectPickerState = {
+      ...INITIAL_PROJECT_PICKER_STATE,
+      source: 'github',
+      sourceAutoGithub: true,
+      selectedKey: 'github:octocat/hello-world',
+    };
+    const projects = [
+      {name: 'repo-a', path: '/workspace/projects/repo-a', modifiedMs: 900},
+      {name: 'repo-b', path: '/workspace/projects/repo-b', modifiedMs: 100},
+      {name: 'hello-world', path: 'octocat/hello-world', remote: 'https://github.com/octocat/hello-world.git'},
+    ];
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    const render = () => (
+      <ProjectHubScreen
+        connected
+        githubRepositoriesLoaded
+        lastOpenedAtByName={{'repo-b': 200}}
+        loadingRepos={false}
+        onBack={noop}
+        onCloneRepo={noop}
+        onConfirmConnected={noop}
+        onCreateProject={noop}
+        onLogin={noop}
+        onOpenProject={noop}
+        onPickerStateChange={updater => {
+          state = typeof updater === 'function' ? updater(state) : updater;
+          renderer.update(render());
+        }}
+        onRefreshRepos={noop}
+        pickerState={state}
+        projects={projects}
+        toolName="Claude Code"
+      />
+    );
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(render());
+    });
+    await press(renderer, 'project-tab-local');
+    expect(state.source).toBe('local');
+    expect(state.sourceAutoGithub).toBe(false);
+    expect(state.selectedKey).toBe('local:repo-b');
+    expect(exists(renderer, 'project-repo-b-selected')).toBe(true);
+
+    // Going back to GitHub keeps the folder; a valid local selection is kept too.
+    await press(renderer, 'project-tab-github');
+    await press(renderer, 'project-tab-local');
+    expect(state.selectedKey).toBe('local:repo-b');
+    await ReactTestRenderer.act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test('switches an automatic GitHub tab back to local folders once they load', () => {
+    const keys = new Set(['local:repo-a', 'local:repo-b']);
+    const autoGithub: ProjectPickerState = {
+      ...INITIAL_PROJECT_PICKER_STATE,
+      source: 'github',
+      sourceAutoGithub: true,
+      selectedKey: 'github:octocat/hello-world',
+    };
+    expect(pickerStateAfterLocalRefresh(autoGithub, keys, 'local:repo-b')).toMatchObject({
+      source: 'local',
+      sourceAutoGithub: false,
+      selectedKey: 'local:repo-b',
+    });
+    // The user chose GitHub (or a requested repo did): leave it alone.
+    const chosenGithub = {...autoGithub, sourceAutoGithub: false};
+    expect(pickerStateAfterLocalRefresh(chosenGithub, keys, 'local:repo-b')).toBe(chosenGithub);
+    // Local tab: keep a valid selection, otherwise preselect the preferred folder.
+    const localValid = {...INITIAL_PROJECT_PICKER_STATE, selectedKey: 'local:repo-a'};
+    expect(pickerStateAfterLocalRefresh(localValid, keys, 'local:repo-b')).toBe(localValid);
+    expect(pickerStateAfterLocalRefresh({...INITIAL_PROJECT_PICKER_STATE, selectedKey: 'local:gone'}, keys, 'local:repo-b').selectedKey).toBe('local:repo-b');
+    expect(pickerStateAfterLocalRefresh(INITIAL_PROJECT_PICKER_STATE, keys, 'local:repo-b').selectedKey).toBe('local:repo-b');
   });
 
   test('sizes rows for the system font scale and filters on name or owner', () => {

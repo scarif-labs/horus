@@ -173,14 +173,27 @@ export function ProjectHubScreen({
 
   const handleSourceChange = React.useCallback(
     (source: ProjectPickerSource) => {
-      updateState(prev => ({...prev, source}));
+      updateState(prev => {
+        // Arriving on This phone without a folder selected preselects the
+        // last-used one, which heads the sorted local list.
+        const keepSelection =
+          source !== 'local' ||
+          manualProjects.length === 0 ||
+          (prev.selectedKey !== undefined && manualProjects.some(project => projectSelectionKey(project) === prev.selectedKey));
+        return {
+          ...prev,
+          source,
+          sourceAutoGithub: false,
+          selectedKey: keepSelection ? prev.selectedKey : projectSelectionKey(manualProjects[0]),
+        };
+      });
     },
-    [updateState],
+    [manualProjects, updateState],
   );
 
   const handleSelectProject = React.useCallback(
     (key: string) => {
-      updateState(prev => ({...prev, selectedKey: key}));
+      updateState(prev => ({...prev, sourceAutoGithub: false, selectedKey: key}));
     },
     [updateState],
   );
