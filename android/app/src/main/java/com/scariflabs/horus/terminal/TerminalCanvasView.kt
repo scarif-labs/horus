@@ -1970,6 +1970,8 @@ class TerminalCanvasView(context: Context) : View(context) {
     // (foreground, flags) style key, keeping links and plain text batched.
     var linkIndex = 0
     var rowHasDecorations = false
+    // A skin-tone modifier or second flag letter already drawn with the cell before it.
+    var joinedColumn = -1
     // Scrollback rows keep the width they were captured at.
     val columns = min(frameColumns, line.columns)
     drawNativeBackgrounds(canvas, line, columns, defaultBackground, cellWidth, rowTop, rowTop + cellHeight)
@@ -1983,6 +1985,7 @@ class TerminalCanvasView(context: Context) : View(context) {
       val hasUnderline = linked || rawFlags and NativeTerminalEngine.FLAG_UNDERLINE != 0
       val hasOverline = line.hasOverline(column)
       if (hasUnderline || hasOverline) rowHasDecorations = true
+      if (column == joinedColumn) continue
       // Underlines & overlines are drawn as crisp vector passes below so
       // undercurl / double / dotted / dashed and SGR 58 colors work cleanly.
       val cellFlags = rawFlags and NATIVE_TEXT_STYLE_FLAGS
@@ -2020,7 +2023,14 @@ class TerminalCanvasView(context: Context) : View(context) {
         val drewBox = width == 1 && text.length == 1 && cellFlags and NativeTerminalEngine.FLAG_STRIKETHROUGH == 0 &&
           TerminalBoxDrawing.draw(canvas, paint, text[0], column * cellWidth, rowTop, cellWidth, cellHeight, drawColor, density)
         if (!drewBox) {
-          drawNativeText(canvas, text, column * cellWidth, baseline, cellForeground, cellFlags)
+          val joined = NativeEmojiJoin.joinedColumn(line.text, line.width, column, columns)
+          val glyph = if (joined >= 0) {
+            joinedColumn = joined
+            text + line.text[joined]
+          } else {
+            text
+          }
+          drawNativeText(canvas, glyph, column * cellWidth, baseline, cellForeground, cellFlags)
         }
       }
     }
