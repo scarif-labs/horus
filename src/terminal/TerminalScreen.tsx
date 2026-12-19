@@ -350,6 +350,8 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const [searchState, setSearchState] = React.useState<NativeTerminalSearchState>({active: false, total: 0, index: -1});
   const [searchStepRequest, setSearchStepRequest] = React.useState<Readonly<{seq: number; older: boolean}> | undefined>(undefined);
   const [copyTextOpen, setCopyTextOpen] = React.useState(false);
+  /** COPY closed; hand focus and the keyboard back to the terminal once the input is enabled again. */
+  const refocusAfterCopyTextRef = React.useRef(false);
   const [copyTextSnapshot, setCopyTextSnapshot] = React.useState<TerminalTextSnapshot | undefined>();
   const [copyTextUnavailable, setCopyTextUnavailable] = React.useState(false);
   const copyTextRequestRef = React.useRef(0);
@@ -1085,6 +1087,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   }, [closeSearch, searchOpen]);
   const closeCopyText = React.useCallback(() => {
     copyTextRequestRef.current += 1;
+    refocusAfterCopyTextRef.current = true;
     setCopyTextOpen(false);
     setCopyTextSnapshot(undefined);
     setCopyTextUnavailable(false);
@@ -1164,6 +1167,16 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
       }
     });
   }, [keyboardVisible, nativeTerminalInput, running]);
+
+  // Opening COPY blurs the input and hides the keyboard. Runs after the
+  // commit that re-enables the input, so the native editor accepts focus and
+  // typing works straight away instead of needing another tap.
+  React.useEffect(() => {
+    if (copyTextOpen || !refocusAfterCopyTextRef.current) return;
+    refocusAfterCopyTextRef.current = false;
+    if (searchOpen) return;
+    focusTerminalInput();
+  }, [copyTextOpen, focusTerminalInput, searchOpen]);
 
   const sendEncodedNativeKey = React.useCallback((keyName: string, ctrl: boolean, alt: boolean): boolean => {
     if (!nativeTerminalInput || nativeSessionId === undefined) return false;
