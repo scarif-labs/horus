@@ -20,7 +20,7 @@ import {
   type ProjectSummary,
 } from './src/projects/projectTypes';
 import {projectSelectionKey} from './src/ui/projects/ProjectList';
-import {WORKSPACE_PROJECTS_DIRECTORY, buildProjectCloneCommand, harnessSessionTarget, printHiddenMarker, workspaceProjectDirectory} from './src/projects/projectCommands';
+import {WORKSPACE_PROJECTS_DIRECTORY, buildProjectCloneCommand, harnessSessionTarget, printHiddenMarker, projectDirectoryFromCommand, workspaceProjectDirectory} from './src/projects/projectCommands';
 import {DISTRO_NAMES, LINUX_DISTROS, dismissAccountIntro, lockedOutMessage, readUserProfile, updateUserProfile, verifyUserPassword, type LinuxDistro, type ProfileUser, type UserProfile} from './src/profile/profileStore';
 import {setupOnboardingProfile} from './src/profile/onboardingSetup';
 import {readDownloadSources, writeDownloadSources} from './src/terminal/downloadSources';
@@ -751,8 +751,9 @@ function AppContent(): React.JSX.Element {
           continue;
         }
         if (win.sessionId === undefined) {
-          // Starting up or active terminal before sessionId arrived.
-          if (win.id === activeWindowIdRef.current) kept.push(win);
+          // Still starting, possibly minimized before its session id arrived;
+          // reopening it reattaches to (or starts) its session.
+          kept.push(win);
           continue;
         }
         const liveSession = liveById.get(win.sessionId);
@@ -767,11 +768,13 @@ function AppContent(): React.JSX.Element {
       }
       for (const session of sessions) {
         if (knownSessionIds.has(session.sessionId)) continue;
+        const cwd = projectDirectoryFromCommand(session.command);
         kept.push({
           id: `session-${session.sessionId}`,
           kind: 'terminal',
           title: sessionTitle(session),
-          subtitle: session.toolchain.toUpperCase(),
+          subtitle: cwd ?? session.toolchain.toUpperCase(),
+          ...(cwd !== undefined ? {cwd} : {}),
           eyebrow: 'RECENT SESSION',
           icon: iconForToolchain(session.toolchain),
           toolchain: session.toolchain,
@@ -1559,15 +1562,16 @@ function AppContent(): React.JSX.Element {
     );
   }, []);
 
-  const handleSessionStarted = React.useCallback((sessionId: string) => {
-    const targetId = activeWindowIdRef.current;
-    if (targetId === undefined) return;
+  const handleSessionStarted = React.useCallback((windowId: string, sessionId: string) => {
     setWindows(current =>
-      current.map(win =>
-        win.id === targetId && win.kind === 'terminal'
-          ? {...win, sessionId, state: 'active'}
-          : win,
-      ),
+      current
+        // A session sync may have already added this session as its own window.
+        .filter(win => win.id === windowId || win.id !== `session-${sessionId}`)
+        .map(win =>
+          win.id === windowId && win.kind === 'terminal'
+            ? {...win, sessionId, ...(win.id === activeWindowIdRef.current ? {state: 'active' as const} : {})}
+            : win,
+        ),
     );
   }, []);
 
@@ -1786,7 +1790,7 @@ function AppContent(): React.JSX.Element {
           client={sessionClient}
           embedded
           theme={theme}
-          onSessionStarted={handleSessionStarted}
+          onSessionStarted={sessionId => handleSessionStarted(activeWindow.id, sessionId)}
           readOomSummary={readOomSummary}
           onBack={completionPending ? undefined : leaveActiveTerminal}
           onGithubDeviceLogin={openGithubLoginBrowser}

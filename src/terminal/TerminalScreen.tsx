@@ -728,8 +728,13 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
         // App and shell sessions outlive their screen, and the service hands
         // the same running session to the next screen that starts this
         // command. Stopping it here would kill the remounted screen's session.
-        if (started.kind === 'success' && stopSessionOnUnmount && !started.reattached) {
-          await client.stopSession(nextRequestId('late-stop'), started.sessionId, 'screen_unmount');
+        if (started.kind === 'success') {
+          if (stopSessionOnUnmount && !started.reattached) {
+            await client.stopSession(nextRequestId('late-stop'), started.sessionId, 'screen_unmount');
+          } else {
+            // Minimized before the start returned: the window still owns this session.
+            onSessionStartedRef.current?.(started.sessionId);
+          }
         }
         return;
       }

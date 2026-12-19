@@ -2,8 +2,10 @@ import {
   buildProjectCloneCommand,
   harnessSessionTarget,
   printHiddenMarker,
+  projectDirectoryFromCommand,
   workspaceProjectDirectory,
 } from '../src/projects/projectCommands';
+import {buildResumeCommand} from '../src/desktop/windowHibernation';
 
 // Everything after the shared normalize_git_remote() helper.
 function cloneScriptBody(command: string): string[] {
@@ -109,5 +111,24 @@ describe('harnessSessionTarget', () => {
       toolchain: 'opencode',
       returnTo: 'home',
     });
+  });
+});
+
+describe('projectDirectoryFromCommand', () => {
+  const harness = (toolchain: 'claude' | 'codex' | 'opencode') =>
+    harnessSessionTarget({title: 'App', eyebrow: 'HARNESS', toolchain}, 'demo', '/workspace/projects/demo').command;
+
+  it('finds the project folder in harness and resume commands', () => {
+    expect(projectDirectoryFromCommand(harness('claude'))).toBe('/workspace/projects/demo');
+    expect(projectDirectoryFromCommand(harness('codex'))).toBe('/workspace/projects/demo');
+    expect(projectDirectoryFromCommand(harness('opencode'))).toBe('/workspace/projects/demo');
+    expect(projectDirectoryFromCommand(buildResumeCommand('claude', '/workspace/projects/demo'))).toBe('/workspace/projects/demo');
+  });
+
+  it('ignores commands outside a project folder', () => {
+    expect(projectDirectoryFromCommand(undefined)).toBeUndefined();
+    expect(projectDirectoryFromCommand("cd '/workspace/projects' && exec zsh -l")).toBeUndefined();
+    expect(projectDirectoryFromCommand("cd '/workspace/projects/..' && exec zsh")).toBeUndefined();
+    expect(projectDirectoryFromCommand("cd '/home/yolo' && exec zsh")).toBeUndefined();
   });
 });

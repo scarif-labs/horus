@@ -862,6 +862,39 @@ describe('TerminalScreen', () => {
     await ReactTestRenderer.act(async () => { renderer.unmount(); await flushAsync(); });
   });
 
+  test('a screen closed before its session starts still hands the session to its window', async () => {
+    const runtime = fakeRuntime();
+    let finishStart!: () => void;
+    const startGate = new Promise<void>(resolve => { finishStart = resolve; });
+    const start = runtime.spec.startSession;
+    runtime.spec.startSession = jest.fn(async request => {
+      await startGate;
+      return start(request);
+    });
+    runtime.spec.stopSession = jest.fn(runtime.spec.stopSession);
+    const onSessionStarted = jest.fn();
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(
+        <TerminalScreen
+          client={new TerminalSessionClient(runtime.spec)}
+          onSessionStarted={onSessionStarted}
+          runtime={runtime.spec}
+          runtimeReady
+          sessionCommand="exec zsh -l"
+          stopSessionOnUnmount={false}
+        />,
+      );
+      await flushAsync();
+    });
+    expect(runtime.spec.startSession).toHaveBeenCalledTimes(1);
+    await ReactTestRenderer.act(async () => { renderer.unmount(); await flushAsync(); });
+    await ReactTestRenderer.act(async () => { finishStart(); await flushAsync(); });
+
+    expect(onSessionStarted).toHaveBeenCalledWith('s-1-1');
+    expect(runtime.spec.stopSession).not.toHaveBeenCalled();
+  });
+
   test('reports a workspace command failure when the PTY cannot start', async () => {
     const runtime = fakeRuntime();
     runtime.spec.startSession = jest.fn().mockImplementation(async (request: {requestId: string}) => ({

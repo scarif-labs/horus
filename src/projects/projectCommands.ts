@@ -9,6 +9,22 @@ export function workspaceProjectDirectory(name: string): string | undefined {
     : undefined;
 }
 
+// `cd '<dir>'`, or `cd '\''<dir>'\''` once wrapped in buildZshCommand's quotes.
+const PROJECT_CD_PATTERN = /\bcd (?:'\\')?'(\/workspace\/projects\/[A-Za-z0-9._-]{1,48})'/;
+
+/**
+ * The project folder a session's launch command changes into, if any. A
+ * window rebuilt from a running session after the app restarts only has the
+ * command, and the picker needs the folder to offer "Switch to it".
+ */
+export function projectDirectoryFromCommand(command: string | undefined): string | undefined {
+  if (command === undefined) return undefined;
+  const directory = PROJECT_CD_PATTERN.exec(command)?.[1];
+  if (directory === undefined) return undefined;
+  const name = directory.slice(WORKSPACE_PROJECTS_DIRECTORY.length + 1);
+  return workspaceProjectDirectory(name);
+}
+
 export function harnessSessionTarget(harness: MetroLaunchTarget, name: string, directory: string): MetroLaunchTarget {
   const toolchain = harness.toolchain ?? 'shell';
   const command = toolchain === 'opencode' ? 'opencode' : toolchain === 'claude' ? CLAUDE_COMMAND : 'codex';

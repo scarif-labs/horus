@@ -333,7 +333,18 @@ export function MacDesktopView({
   const pillLayoutsRef = React.useRef(new Map<string, Readonly<{x: number; width: number}>>());
   const [stripLayout, setStripLayout] = React.useState<Readonly<{y: number}>>({y: 0});
   const [scrollFrameX, setScrollFrameX] = React.useState(0);
+  const [scrollFrameWidth, setScrollFrameWidth] = React.useState(0);
   const [scrollOffsetX, setScrollOffsetX] = React.useState(0);
+  // Pills share the strip so every window shows; past the minimum it scrolls.
+  const pillMaxWidth = scrollFrameWidth > 0 && windows.length > 0
+    ? Math.max(
+        WINDOW_PILL_MIN_WIDTH,
+        Math.min(
+          WINDOW_PILL_MAX_WIDTH,
+          Math.floor((scrollFrameWidth - WINDOW_PILL_GAP * (windows.length - 1)) / windows.length),
+        ),
+      )
+    : undefined;
   const [coachmarkPillLayout, setCoachmarkPillLayout] = React.useState<
     Readonly<{x: number; width: number}> | undefined
   >();
@@ -832,7 +843,10 @@ export function MacDesktopView({
               ref={windowsScrollRef}
               contentContainerStyle={styles.windowsPillList}
               horizontal
-              onLayout={event => setScrollFrameX(event.nativeEvent.layout.x)}
+              onLayout={event => {
+                setScrollFrameX(event.nativeEvent.layout.x);
+                setScrollFrameWidth(event.nativeEvent.layout.width);
+              }}
               onScroll={event => setScrollOffsetX(event.nativeEvent.contentOffset.x)}
               scrollEventThrottle={32}
               showsHorizontalScrollIndicator={false}
@@ -861,6 +875,7 @@ export function MacDesktopView({
                     }}
                     style={[
                       styles.windowPill,
+                      pillMaxWidth === undefined ? null : {maxWidth: pillMaxWidth},
                       {
                         backgroundColor: isFocused || isCoachmarkTarget
                           ? theme.accentDim
@@ -965,6 +980,11 @@ export function MacDesktopView({
     </View>
   );
 }
+
+const WINDOW_PILL_GAP = 6;
+const WINDOW_PILL_MAX_WIDTH = 136;
+/** Dot plus a few letters of the title: enough to tell windows apart. */
+const WINDOW_PILL_MIN_WIDTH = 64;
 
 const styles = StyleSheet.create({
   root: {
@@ -1208,7 +1228,7 @@ const styles = StyleSheet.create({
   windowsPillList: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 6,
+    gap: WINDOW_PILL_GAP,
   },
   windowPill: {
     alignItems: 'center',
@@ -1216,7 +1236,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     flexDirection: 'row',
     gap: 5,
-    maxWidth: 136,
+    maxWidth: WINDOW_PILL_MAX_WIDTH,
     paddingHorizontal: 8,
     paddingVertical: 4,
   },

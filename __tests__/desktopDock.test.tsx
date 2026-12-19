@@ -346,3 +346,27 @@ describe('coachmark persistence', () => {
     await unmount(renderer);
   });
 });
+
+describe('window strip', () => {
+  test('pills share the strip so a 4th window is not scrolled out of sight', async () => {
+    const windows = [
+      CLAUDE_RECENT,
+      CODEX,
+      {...CODEX, id: 'win-shell', title: 'Bare terminal', icon: 'shell' as const, toolchain: 'shell' as const},
+      {...CODEX, id: 'win-opencode', title: 'OpenCode', icon: 'opencode' as const, toolchain: 'opencode' as const},
+    ];
+    const renderer = await render(<DesktopShell {...shellProps({windows})} />);
+    const strip = renderer.root.findAll(node => node.props.horizontal === true && typeof node.props.onLayout === 'function')[0];
+    await ReactTestRenderer.act(async () => {
+      strip.props.onLayout({nativeEvent: {layout: {x: 90, y: 0, width: 300, height: 30}}});
+    });
+    const maxWidth = (id: string) => {
+      const pill = renderer.root.findAll(node => node.props.testID === `mac-window-pill-${id}` && node.props.style !== undefined)[0];
+      return ([] as unknown[]).concat(pill.props.style).flat(Infinity)
+        .reduce<number | undefined>((width, entry) => (entry !== null && typeof entry === 'object' && 'maxWidth' in entry ? (entry as {maxWidth: number}).maxWidth : width), undefined);
+    };
+    // (300 - 3 gaps of 6) / 4 = 70
+    for (const win of windows) expect(maxWidth(win.id)).toBe(70);
+    await unmount(renderer);
+  });
+});
