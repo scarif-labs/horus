@@ -92,20 +92,33 @@ export function buildResumeCommand(
   }
 }
 
+/** Why a window was parked: RAM pressure, or "Apps at once" being full. */
+export type HibernationReason = 'memory' | 'session_limit';
+
+export type HibernationChoice = Readonly<{
+  window: DesktopWindowRecord;
+  reason: HibernationReason;
+}>;
+
 /**
  * Pure, deterministic Smart Window Hibernation ("App Nap") selector.
  *
  * Returns the oldest minimized, non-working heavy Bun harness window to park
- * when launching another heavy Bun harness under memory pressure, ultra-low
- * RAM tier, or concurrent-session limit pressure. Working harnesses are
- * never hibernated.
+ * when launching (or resuming) another heavy Bun harness under memory
+ * pressure, ultra-low RAM tier, or a full "Apps at once" limit. Working
+ * harnesses are never hibernated.
+ *
+ * A parked window holds no session, so resuming one needs a free slot like
+ * any new launch. When more sessions run than the limit allows (the limit was
+ * lowered while they ran), parking one would not make room: the launch is
+ * refused by the limit check either way, so nothing is parked.
  */
-export function pickHibernationCandidate(
+export function pickHibernation(
   windows: readonly DesktopWindowRecord[],
   launchingToolchain: TerminalToolchainTarget,
   availMemoryBytes: number,
   policy: MemoryPolicy,
-): DesktopWindowRecord | null {
+): HibernationChoice | null {
   if (!policy.autoHibernateIdle) return null;
   if (!isHeavyBunHarness(launchingToolchain)) return null;
 
@@ -123,14 +136,15 @@ export function pickHibernationCandidate(
       (window.toolchain !== undefined || window.sessionId !== undefined),
   ).length;
 
+  const limit = policy.maxConcurrentSessions;
+  if (limit > 0 && liveSessionCount > limit) return null;
+
   const lowAvailableMemory =
     Number.isFinite(availMemoryBytes) &&
     availMemoryBytes > 0 &&
     availMemoryBytes < HIBERNATION_AVAIL_MEMORY_THRESHOLD_BYTES;
   const ultraLowTier = policy.effectiveTier === 'ultra_low';
-  const wouldExceedSessionLimit =
-    policy.maxConcurrentSessions > 0 &&
-    liveSessionCount + 1 > policy.maxConcurrentSessions;
+  const wouldExceedSessionLimit = limit > 0 && liveSessionCount + 1 > limit;
 
   if (!lowAvailableMemory && !ultraLowTier && !wouldExceedSessionLimit) {
     return null;
@@ -143,7 +157,28 @@ export function pickHibernationCandidate(
       oldest = candidate;
     }
   }
-  return oldest;
+  return {window: oldest, reason: wouldExceedSessionLimit ? 'session_limit' : 'memory'};
+}
+
+/** Same as {@link pickHibernation}, returning only the window to park. */
+export function pickHibernationCandidate(
+  windows: readonly DesktopWindowRecord[],
+  launchingToolchain: TerminalToolchainTarget,
+  availMemoryBytes: number,
+  policy: MemoryPolicy,
+): DesktopWindowRecord | null {
+  return pickHibernation(windows, launchingToolchain, availMemoryBytes, policy)?.window ?? null;
+}
+
+/** Short toast text telling the user which window was parked and why. */
+export function hibernationNoticeText(
+  title: string,
+  reason: HibernationReason,
+  maxConcurrentSessions: number,
+): string {
+  return reason === 'session_limit'
+    ? `Parked idle ${title} to stay within ${maxConcurrentSessions === 1 ? '1 app' : `${maxConcurrentSessions} apps`} at once`
+    : `Parked idle ${title} to free RAM`;
 }
 
 /** Returns an updated window record representing a parked ("App Nap") window ready for 1-tap resume. */

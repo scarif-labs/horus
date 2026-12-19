@@ -10,7 +10,9 @@ import {
   formatOomDiagnosticSummary,
   HIBERNATION_AVAIL_MEMORY_THRESHOLD_BYTES,
   hibernateWindowRecord,
+  hibernationNoticeText,
   isHeavyBunHarness,
+  pickHibernation,
   pickHibernationCandidate,
   resumeWindowRecord,
   type DesktopWindowRecord,
@@ -314,6 +316,43 @@ describe('pickHibernationCandidate', () => {
         makePolicy({effectiveTier: 'ultra_low', maxConcurrentSessions: 1}),
       ),
     ).toBeNull();
+  });
+});
+
+describe('App Nap and a lowered "Apps at once"', () => {
+  const highRam = 2_000 * ONE_MIB;
+  const shell = makeWindow({id: 'w-shell', appId: 'shell', toolchain: 'shell', sessionId: 's-shell', startedAtMs: 100});
+  const claude = makeWindow({id: 'w-claude', appId: 'claude', toolchain: 'claude', sessionId: 's-claude', turnState: 'idle', startedAtMs: 200});
+  const opencode = makeWindow({id: 'w-opencode', appId: 'opencode', toolchain: 'opencode', sessionId: 's-oc', turnState: 'idle', startedAtMs: 300});
+
+  test('at the limit, resuming a parked harness swaps out an idle one and says why', () => {
+    // Claude is parked (holds no session); shell + OpenCode fill a limit of 2.
+    const parkedClaude = hibernateWindowRecord(claude, 900);
+    // App.tsx leaves the window being resumed out of the list.
+    const others = [shell, opencode];
+    const choice = pickHibernation(others, 'claude', highRam, makePolicy({effectiveTier: 'high', maxConcurrentSessions: 2}));
+    expect(choice).toEqual({window: opencode, reason: 'session_limit'});
+    expect(parkedClaude.sessionId).toBeUndefined();
+    expect(hibernationNoticeText('OpenCode', 'session_limit', 2)).toBe('Parked idle OpenCode to stay within 2 apps at once');
+    expect(hibernationNoticeText('OpenCode', 'session_limit', 1)).toBe('Parked idle OpenCode to stay within 1 app at once');
+  });
+
+  test('over a lowered limit, resuming parks nothing (no ping-pong between harnesses)', () => {
+    // Limit lowered to 1 while shell + OpenCode run: parking OpenCode would
+    // still leave the shell over the limit, so the resume could not start anyway.
+    const policy = makePolicy({effectiveTier: 'high', maxConcurrentSessions: 1});
+    expect(pickHibernation([shell, opencode], 'claude', highRam, policy)).toBeNull();
+    // Not even when RAM is tight or on the ultra-low tier.
+    expect(pickHibernation([shell, opencode], 'claude', 300 * ONE_MIB, policy)).toBeNull();
+    expect(
+      pickHibernation([shell, opencode], 'claude', highRam, makePolicy({effectiveTier: 'ultra_low', maxConcurrentSessions: 1})),
+    ).toBeNull();
+  });
+
+  test('under the limit, RAM pressure still parks and reports memory as the reason', () => {
+    const choice = pickHibernation([shell, opencode], 'claude', 300 * ONE_MIB, makePolicy({effectiveTier: 'high', maxConcurrentSessions: 4}));
+    expect(choice).toEqual({window: opencode, reason: 'memory'});
+    expect(hibernationNoticeText('OpenCode', 'memory', 4)).toBe('Parked idle OpenCode to free RAM');
   });
 });
 

@@ -54,8 +54,9 @@ import type {DesktopLaunchAction, DesktopWindowEntry, DesktopWindowIcon, Desktop
 import {
   buildResumeCommand,
   formatOomDiagnosticSummary,
+  hibernationNoticeText,
   isHeavyBunHarness,
-  pickHibernationCandidate,
+  pickHibernation,
   type DesktopAppId,
   type DesktopWindowRecord,
 } from './src/desktop/windowHibernation';
@@ -396,11 +397,13 @@ function AppContent(): React.JSX.Element {
       }
       const currentActiveId = activeWindowIdRef.current;
       const records = windowsRef.current
-        .filter(win => win.id !== excludeWindowId)
+        // Sign-in helper windows don't count against "Apps at once" natively.
+        .filter(win => win.id !== excludeWindowId && win.completionMarker === undefined)
         .map(win => toWindowRecord(win, currentActiveId, liveTurnStates));
       const availBytes = snapshot?.freeMemoryBytes ?? policy.availMemoryBytes;
-      const candidate = pickHibernationCandidate(records, launchingToolchain, availBytes, policy);
-      if (candidate === null) return;
+      const choice = pickHibernation(records, launchingToolchain, availBytes, policy);
+      if (choice === null) return;
+      const candidate = choice.window;
       if (candidate.sessionId !== undefined) {
         await sessionClient.stopSession(nextSessionRequestId('app-nap'), candidate.sessionId, 'user_stop');
       }
@@ -422,7 +425,7 @@ function AppContent(): React.JSX.Element {
             : win,
         ),
       );
-      showHibernationNotice(`Parked idle ${candidate.title} to free RAM`);
+      showHibernationNotice(hibernationNoticeText(candidate.title, choice.reason, policy.maxConcurrentSessions));
     } catch {
       // Never block launching a session if memory telemetry fails.
     }

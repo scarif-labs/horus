@@ -323,6 +323,9 @@ export function MacDesktopView({
   appVersion,
 }: DesktopViewProps): React.JSX.Element {
   const theme = useTheme();
+  const sessionCount = runningSessionCount(windows);
+  // Lowering "Apps at once" closes nothing; the count can sit above it until apps close.
+  const overSessionLimit = maxWindows > 0 && sessionCount > maxWindows;
   const [wallpaperMenu, setWallpaperMenu] = React.useState<WallpaperMenuAnchor | undefined>();
   const coachmarkWindow =
     coachmarkWindowId === undefined
@@ -827,8 +830,18 @@ export function MacDesktopView({
           testID="mac-windows-strip"
           variant="bar">
           <View style={styles.windowsCountWrap}>
-            <Text style={[styles.windowsStripLabel, {color: theme.muted}]}>
-              {`APPS ${runningSessionCount(windows)} / ${maxWindows}`}
+            <Text
+              accessibilityLabel={
+                overSessionLimit
+                  ? `${sessionCount} apps running, limit ${maxWindows}. New apps wait until one closes.`
+                  : undefined
+              }
+              style={[
+                styles.windowsStripLabel,
+                {color: overSessionLimit ? theme.warning : theme.muted},
+              ]}
+              testID="mac-windows-count">
+              {`APPS ${sessionCount} / ${maxWindows}`}
             </Text>
           </View>
           <View style={[styles.windowsDivider, {backgroundColor: theme.borderSoft}]} />

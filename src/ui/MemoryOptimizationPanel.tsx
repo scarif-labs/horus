@@ -368,7 +368,7 @@ export function MemoryOptimizationPanel({
               tone="danger"
             />
           ) : onSelectSessionLimit !== undefined ? (
-            'Opening more apps than the limit asks you to close one first.'
+            'Opening more apps than the limit asks you to close one first. Lowering it closes nothing that is already running.'
           ) : undefined
         }
         insetDivider={13}
@@ -391,7 +391,7 @@ export function MemoryOptimizationPanel({
           />
         ) : null}
         <SettingsRow
-          detail="Parks idle Claude or OpenCode when RAM is tight. Tap in Windows to resume."
+          detail="Parks idle Claude or OpenCode when RAM is tight or the app limit is full. Tap in Windows to resume."
           label="Nap idle AI apps"
           right={(
             <SettingsSwitch
