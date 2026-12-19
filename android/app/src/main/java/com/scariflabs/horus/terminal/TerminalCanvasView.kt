@@ -2048,7 +2048,7 @@ class TerminalCanvasView(context: Context) : View(context) {
 
     fun flushUnderline() {
       if (ulStart < 0 || ulEnd <= ulStart) return
-      drawUnderlineSpan(canvas, ulStart * cellWidth, ulEnd * cellWidth, ulY, stroke, ulStyle, ulColor)
+      drawUnderlineSpan(canvas, ulStart * cellWidth, ulEnd * cellWidth, ulY, rowTop + cellHeight, stroke, ulStyle, ulColor)
       ulStart = -1
     }
 
@@ -2117,6 +2117,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     left: Float,
     right: Float,
     y: Float,
+    cellBottom: Float,
     stroke: Float,
     style: Int,
     color: Int,
@@ -2132,27 +2133,37 @@ class TerminalCanvasView(context: Context) : View(context) {
         canvas.drawLine(left, y + gap * 0.5f, right, y + gap * 0.5f, paint)
       }
       NativeTerminalEngine.UNDERLINE_CURLY -> {
-        val amp = max(1.6f, density * 1.15f)
-        val halfWave = max(3f, density * 2.5f)
+        // A quad curve only reaches half way to its control point, so the
+        // control sits at 2x the wanted peak. The wave centre is lifted when
+        // needed so the lower crests stay inside the cell instead of being
+        // painted over by the next row's background.
+        val amp = max(1.5f, density * 1.3f)
+        val halfWave = max(4f, density * 3f)
+        val centerY = min(y, cellBottom - amp - stroke)
         underlinePath.rewind()
-        underlinePath.moveTo(left, y)
+        underlinePath.moveTo(left, centerY)
         var x = left
         var dir = -1f
         while (x < right) {
           val nextX = min(x + halfWave, right)
           val midX = (x + nextX) * 0.5f
-          underlinePath.quadTo(midX, y + amp * dir, nextX, y)
+          underlinePath.quadTo(midX, centerY + 2f * amp * dir, nextX, centerY)
           x = nextX
           dir = -dir
         }
+        paint.strokeCap = Paint.Cap.ROUND
         canvas.drawPath(underlinePath, paint)
+        paint.strokeCap = Paint.Cap.BUTT
       }
       NativeTerminalEngine.UNDERLINE_DOTTED -> {
-        val step = max(3f, density * 2.2f)
+        // Dots at least as far apart as they are wide, so the line never
+        // reads as a solid underline at phone densities.
+        val dot = max(stroke, density * 1.2f)
+        val step = max(dot * 2f, density * 3f)
         paint.style = Paint.Style.FILL
         var x = left
         while (x < right) {
-          canvas.drawRect(x, y - stroke * 0.5f, min(x + stroke, right), y + stroke * 0.5f, paint)
+          canvas.drawRect(x, y - dot * 0.5f, min(x + dot, right), y + dot * 0.5f, paint)
           x += step
         }
       }
