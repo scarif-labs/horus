@@ -369,4 +369,28 @@ describe('window strip', () => {
     for (const win of windows) expect(maxWidth(win.id)).toBe(70);
     await unmount(renderer);
   });
+
+  test('a lowered app limit leaves apps running and marks the count as over', async () => {
+    const windows = [CLAUDE_RECENT, CODEX];
+    const colorOf = (renderer: ReactTestRenderer.ReactTestRenderer) =>
+      ([] as unknown[]).concat(renderer.root.findByProps({testID: 'mac-windows-count'}).props.style).flat(Infinity)
+        .reduce<string | undefined>((color, entry) => (entry !== null && typeof entry === 'object' && 'color' in entry ? (entry as {color: string}).color : color), undefined);
+
+    const within = await render(<DesktopShell {...shellProps({windows, maxWindows: 2})} />);
+    const withinCount = within.root.findByProps({testID: 'mac-windows-count'});
+    expect(textOf(withinCount)).toBe('APPS 2 / 2');
+    expect(withinCount.props.accessibilityLabel).toBeUndefined();
+    const normalColor = colorOf(within);
+    await unmount(within);
+
+    const over = await render(<DesktopShell {...shellProps({windows, maxWindows: 1})} />);
+    const overCount = over.root.findByProps({testID: 'mac-windows-count'});
+    expect(textOf(overCount)).toBe('APPS 2 / 1');
+    expect(overCount.props.accessibilityLabel).toBe('2 apps running, limit 1. New apps wait until one closes.');
+    expect(colorOf(over)).not.toBe(normalColor);
+    // Nothing is closed for the user: both windows keep their pills.
+    expect(over.root.findAll(node => node.props.testID === 'mac-window-pill-win-codex').length).toBeGreaterThan(0);
+    expect(over.root.findAll(node => node.props.testID === `mac-window-pill-${CLAUDE_RECENT.id}`).length).toBeGreaterThan(0);
+    await unmount(over);
+  });
 });
