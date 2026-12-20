@@ -1,15 +1,18 @@
 package com.scariflabs.horus.terminal
 
-/** Pinned ARM64 versions verified on Alpine and Debian in package-lock-followups-1.1.1.md. */
+/** Pinned ARM64 versions for Alpine and Debian. */
 internal object HarnessInstall {
-  const val CLAUDE_VERSION = "2.1.310"
-  const val CODEX_VERSION = "0.164.0"
-  const val OPENCODE_VERSION = "1.19.4"
+  const val CLAUDE_VERSION = "2.1.352"
+  const val CODEX_VERSION = "0.179.0"
+  const val OPENCODE_VERSION = "1.19.6"
   val VERSION_PATTERN = Regex("""[0-9]{1,8}(\.[0-9]{1,8}){2}(-[A-Za-z0-9][A-Za-z0-9.-]{0,39})?""")
+  private const val DOWNLOAD_TIMEOUT_SECONDS = 600
 
   // From the pinned Claude release's manifest, shared by the app and SSH installers.
-  private const val CLAUDE_GLIBC_SHA256 = "9c64d9a7442436b65fcd7cc02c1aa0051bb5a7041e7788576ed3b5f29c447d54"
-  private const val CLAUDE_MUSL_SHA256 = "adfd1f0ef12a3bcafa66e33491fc3e4204e41aeb4a7305ffc311c16c26793825"
+  private const val CLAUDE_GLIBC_SHA256 = "c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588"
+  private const val CLAUDE_MUSL_SHA256 = "25faf184d030daada8f53e358b7d54f6b1f57a2e0937d8d7f1423c9213caede4"
+  private const val CLAUDE_GLIBC_DOWNLOAD_KB = 335098
+  private const val CLAUDE_MUSL_DOWNLOAD_KB = 326686
 
   private val CODEX_PAYLOAD = """
       codex_native_path() {
@@ -57,7 +60,11 @@ internal object HarnessInstall {
       agent_download_kb() {
         # Rounded up from the pinned manifest.
         if [ "${'$'}agent_tool" = claude ]; then
-          if [ -e /lib/ld-musl-aarch64.so.1 ]; then printf '%s\n' 277011; else printf '%s\n' 284665; fi
+          if [ -e /lib/ld-musl-aarch64.so.1 ]; then
+            printf '%s\n' $CLAUDE_MUSL_DOWNLOAD_KB
+          else
+            printf '%s\n' $CLAUDE_GLIBC_DOWNLOAD_KB
+          fi
         else
           printf '%s\n' 0
         fi
@@ -193,9 +200,9 @@ ${CODEX_PAYLOAD.prependIndent("      ")}
         esac
       }
       download_claude() {
-        # Bound both attempts to one deadline while letting curl report 28
-        # for its own timeout. Detect a stalled transfer before the deadline.
-        curl_deadline=${'$'}((${'$'}(date +%s) + 300))
+        # Share one deadline across both attempts. Let curl report timeout 28
+        # and detect stalled transfers sooner.
+        curl_deadline=${'$'}((${'$'}(date +%s) + $DOWNLOAD_TIMEOUT_SECONDS))
         curl_status=28
         for curl_attempt in 1 2; do
           curl_remaining=${'$'}((curl_deadline - ${'$'}(date +%s)))
@@ -271,7 +278,8 @@ ${CODEX_PAYLOAD.prependIndent("      ")}
         npm_status=0
         npm install --global --force --prefix "${'$'}stage" --omit=optional --ignore-scripts \
           --no-package-lock --no-audit --no-fund --no-progress --loglevel=error \
-          --prefer-offline --fetch-retries=0 --fetch-timeout=180000 "${'$'}@" >"${'$'}stage/npm.log" 2>&1 ||
+          --prefer-offline --fetch-retries=0 --fetch-timeout=${DOWNLOAD_TIMEOUT_SECONDS * 1000} \
+          "${'$'}@" >"${'$'}stage/npm.log" 2>&1 ||
           npm_status=${'$'}?
         cat "${'$'}stage/npm.log"
         return "${'$'}npm_status"
