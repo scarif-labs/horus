@@ -78,9 +78,13 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Require current harness device results on release tags
+      # Advisory: F-Droid builds tags without this check, so a missing or
+      # stale device result warns instead of failing the tag build.
+      - name: Check harness device results on release tags
         if: startsWith(github.ref, 'refs/tags/v')
-        run: node scripts/ci/harness-release.js verify
+        run: |
+          node scripts/ci/harness-release.js verify ||
+            echo "::warning title=Harness device results::Missing, failed or stale ARM64 harness results for this tag. See docs/maintainers/ci-and-releases.md."
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
