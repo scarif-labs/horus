@@ -39,6 +39,7 @@ import {
   formatUptime,
   formatUserHost,
   mostRecentWindowForAction,
+  distinctWindowLabels,
   runningSessionCount,
   windowsForAction,
   type DesktopLaunchAction,
@@ -324,6 +325,7 @@ export function MacDesktopView({
 }: DesktopViewProps): React.JSX.Element {
   const theme = useTheme();
   const sessionCount = runningSessionCount(windows);
+  const windowLabels = React.useMemo(() => distinctWindowLabels(windows), [windows]);
   // Lowering "Apps at once" closes nothing; the count can sit above it until apps close.
   const overSessionLimit = maxWindows > 0 && sessionCount > maxWindows;
   const [wallpaperMenu, setWallpaperMenu] = React.useState<WallpaperMenuAnchor | undefined>();
@@ -868,14 +870,15 @@ export function MacDesktopView({
               {windows.map(win => {
                 const isFocused = win.id === activeWindowId || win.state === 'active';
                 const isHibernated = win.state === 'hibernated';
+                const label = windowLabels.get(win.id) ?? win.title;
                 const isCoachmarkTarget = coachmarkActive && win.id === coachmarkWindowId;
                 return (
                   <Pressable
                     key={win.id}
                     accessibilityLabel={
                       isHibernated
-                        ? `Resume parked window ${win.title}`
-                        : `Focus window ${win.title}`
+                        ? `Resume parked window ${label}`
+                        : `Focus window ${label}`
                     }
                     accessibilityRole="button"
                     onLayout={event => {
@@ -921,13 +924,8 @@ export function MacDesktopView({
                         styles.windowPillTitle,
                         {color: isHibernated ? theme.muted : theme.ink},
                       ]}>
-                      {win.title}
+                      {label}
                     </Text>
-                    {isHibernated ? (
-                      <Text style={[styles.parkedTag, {color: theme.warning}]}>
-                        zzz
-                      </Text>
-                    ) : null}
                   </Pressable>
                 );
               })}
@@ -1264,11 +1262,6 @@ const styles = StyleSheet.create({
     fontFamily: UI_FONT_FAMILY,
     fontSize: 10,
     fontWeight: '600',
-  },
-  parkedTag: {
-    fontFamily: UI_FONT_FAMILY,
-    fontSize: 9,
-    fontWeight: '700',
   },
   dockContainer: {
     alignItems: 'center',

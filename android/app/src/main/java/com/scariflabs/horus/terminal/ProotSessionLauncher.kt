@@ -1358,6 +1358,11 @@ ${ZSH_EXIT_SCRIPT.prependIndent("      ")}
       export PATH="${'$'}HOME/.local/bin:/usr/local/bin:${'$'}{PATH:-/usr/sbin:/usr/bin:/sbin:/bin}"
       # Nested shells and the login profile add the same folders again.
       typeset -U path PATH
+      # PRoot keeps Android's "localhost"; name the host after the distro, as
+      # the desktop header does (horus@debian). The prompt's %m reads HOST.
+      if [[ ${'$'}HOST == localhost && -r /etc/os-release ]]; then
+        HOST=${'$'}(. /etc/os-release 2>/dev/null && print -r -- "${'$'}{ID:-localhost}")
+      fi
       # Codex's Linux sandboxing and background app-server are unavailable
       # under Android PRoot (see the profile block).
       codex() {

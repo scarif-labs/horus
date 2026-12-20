@@ -525,7 +525,12 @@ function computeSetupProgress(
   if (profile.kind === 'saving') return 0.92;
   if (profile.kind === 'failed' && profile.stage === 'profile') return 0.92;
   const pct = parsePercent(toolsDetail);
-  return pct === undefined ? 0.52 : 0.40 + pct * 0.46;
+  if (pct === undefined) return 0.52;
+  // Debian downloads every package, then installs them, each from 0%; give
+  // the phases separate ranges so the bar does not start over.
+  if (toolsDetail?.startsWith('Downloading') === true) return 0.40 + pct * 0.20;
+  if (toolsDetail?.startsWith('Installing') === true) return 0.60 + pct * 0.26;
+  return 0.40 + pct * 0.46;
 }
 
 type KeyInfo = Readonly<{label: string; detail: string}>;
@@ -734,7 +739,12 @@ export function SetupAndKeysStep({
       ? `Installing ${DISTRO_NAMES[distro]} from file`
       : `Downloading ${DISTRO_NAMES[distro]}`;
 
-  const progress = computeSetupProgress(rootfs, profile, rootfsProgress, toolsProgress);
+  // Never step back while setup runs; a retry after a failure starts over.
+  const progressFloorRef = React.useRef(0);
+  const rawProgress = computeSetupProgress(rootfs, profile, rootfsProgress, toolsProgress);
+  if (hasFailure) progressFloorRef.current = 0;
+  const progress = hasFailure ? rawProgress : Math.max(progressFloorRef.current, rawProgress);
+  progressFloorRef.current = progress;
   const progressPercent = `${Math.round(progress * 100)}%`;
 
   const footer = hasFailure ? undefined : setupDone ? (
@@ -801,7 +811,7 @@ export function SetupAndKeysStep({
                 {`${DISTRO_NAMES[distro]} is ready`}
               </Text>
               <Text numberOfLines={1} style={[styles.readyMeta, {color: theme.muted}]}>
-                {`${user.username}@horus  ·  /home/${user.username}`}
+                {`${user.username}@${distro}  ·  /home/${user.username}`}
               </Text>
             </View>
             <View style={[styles.readyCheck, {backgroundColor: theme.accent}]}>

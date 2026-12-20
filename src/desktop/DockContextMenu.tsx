@@ -11,7 +11,7 @@ import {formatSessionAge} from '../terminal/toolchainLabels';
 import {InteractivePressable} from '../ui/InteractivePressable';
 import {UI_FONT_FAMILY} from '../ui/typography';
 import {useTheme} from './ThemeContext';
-import type {DesktopWindowEntry} from './desktopTypes';
+import {distinctWindowLabels, type DesktopWindowEntry} from './desktopTypes';
 
 /** Window-space rect of the dock icon the menu hangs above. */
 export type DockMenuAnchor = Readonly<{x: number; y: number; width: number}>;
@@ -73,6 +73,7 @@ export function DockContextMenu({
   const theme = useTheme();
   const {width: screenWidth} = useWindowDimensions();
   if (!visible) return null;
+  const labels = distinctWindowLabels(windows);
 
   const anchorCenterX = anchor === undefined ? screenWidth / 2 : anchor.x + anchor.width / 2;
   const left = Math.max(
@@ -126,10 +127,11 @@ export function DockContextMenu({
               const latest = index === 0;
               const parked = win.state === 'hibernated';
               const detail = windowDetail(win);
+              const label = labels.get(win.id) ?? win.title;
               return (
                 <InteractivePressable
                   key={win.id}
-                  accessibilityLabel={`${parked ? 'Resume' : 'Switch to'} ${win.title}${detail ? `, ${detail}` : ''}`}
+                  accessibilityLabel={`${parked ? 'Resume' : 'Switch to'} ${label}${detail ? `, ${detail}` : ''}`}
                   accessibilityRole="menuitem"
                   accessibilityState={{selected: latest}}
                   onPress={runAndClose(() => onSelectWindow(win.id))}
@@ -142,7 +144,7 @@ export function DockContextMenu({
                   </Text>
                   <View style={styles.rowText}>
                     <Text numberOfLines={1} style={[styles.rowTitle, {color: theme.ink}]}>
-                      {win.title}
+                      {label}
                     </Text>
                     {detail ? (
                       <Text numberOfLines={1} style={[styles.rowDetail, {color: theme.muted}]}>

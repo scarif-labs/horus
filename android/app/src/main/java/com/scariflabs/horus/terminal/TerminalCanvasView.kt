@@ -921,6 +921,9 @@ class TerminalCanvasView(context: Context) : View(context) {
   ) {
     paint.style = Paint.Style.FILL
     paint.color = SELECTION_COLOR
+    // Screen blending tints the dark cells gold but leaves light glyphs
+    // bright; a plain wash over them made the selected text hard to read.
+    paint.xfermode = SELECTION_BLEND
     for (index in frame.lines.indices) {
       val start = selection[index * 2]
       val end = selection[index * 2 + 1]
@@ -929,6 +932,7 @@ class TerminalCanvasView(context: Context) : View(context) {
       if (y + cellHeight <= 0f || y >= height) continue
       canvas.drawRect(start * cellWidth, y, end * cellWidth, y + cellHeight, paint)
     }
+    paint.xfermode = null
   }
 
   /** Selection bounds from the immutable frame header (zero UI-thread JNI/locking). */
@@ -2348,6 +2352,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     private const val CURSOR_COLOR = 0x73F2F4F5
     /** Brand gold (#E4AE5F) at about 35% so the text stays readable. */
     private const val SELECTION_COLOR = 0x59E4AE5F
+    private val SELECTION_BLEND = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SCREEN)
     private const val HANDLE_COLOR = 0xFFE4AE5F.toInt()
     private const val SCROLLBAR_COLOR = 0xFFF2F4F5.toInt()
     private const val JUMP_PILL_BG = 0xD914191B.toInt()

@@ -218,6 +218,8 @@ const styles = StyleSheet.create({
     elevation: 4,
     justifyContent: 'center',
     left: 0,
+    // Clears the SHOW LOG toggle the screen pins 24 px from the bottom.
+    paddingBottom: 76,
     paddingHorizontal: 22,
     position: 'absolute',
     right: 0,

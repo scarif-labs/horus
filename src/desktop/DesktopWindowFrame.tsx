@@ -9,6 +9,21 @@ import {InteractivePressable} from '../ui/InteractivePressable';
 import {MONO_FONT_FAMILY, UI_FONT_FAMILY} from '../ui/typography';
 import {useTheme} from './ThemeContext';
 
+/** One text button a window's content shows in the titlebar, left of minimize. */
+export type WindowTitlebarAction = Readonly<{
+  label: string;
+  accessibilityLabel: string;
+  onPress: () => void;
+  testID?: string;
+}>;
+
+/**
+ * Lets the content of a framed window put a [WindowTitlebarAction] in the
+ * titlebar (the terminal's FIND), instead of floating it over its own output.
+ * Null outside a frame.
+ */
+export const WindowTitlebarActionContext = React.createContext<((action: WindowTitlebarAction | undefined) => void) | null>(null);
+
 export type DesktopWindowFrameIcon =
   | 'claude'
   | 'codex'
@@ -97,6 +112,7 @@ export function DesktopWindowFrame({
   const peek = fullscreen ? 0 : 6;
   const titlebarHeight = chromeless ? 0 : TITLEBAR_HEIGHT;
   const bodyTopOffset = topInset + peek + titlebarHeight + (fullscreen ? 0 : 1);
+  const [titlebarAction, setTitlebarAction] = React.useState<WindowTitlebarAction | undefined>();
 
   return (
     <View
@@ -136,6 +152,23 @@ export function DesktopWindowFrame({
           </View>
 
           <View style={styles.controls}>
+            {titlebarAction !== undefined ? (
+              <InteractivePressable
+                accessibilityLabel={titlebarAction.accessibilityLabel}
+                accessibilityRole="button"
+                hitSlop={{top: 11, bottom: 11, left: 6, right: 3}}
+                onPress={event => {
+                  event?.stopPropagation?.();
+                  titlebarAction.onPress();
+                }}
+                style={[
+                  styles.actionButton,
+                  {backgroundColor: theme.panelRaised, borderColor: theme.borderSolid},
+                ]}
+                testID={titlebarAction.testID ?? 'window-titlebar-action'}>
+                <Text style={[styles.actionLabel, {color: theme.muted}]}>{titlebarAction.label}</Text>
+              </InteractivePressable>
+            ) : null}
             {canMinimize && onMinimize ? (
               <InteractivePressable
                 accessibilityLabel="Minimize window"
@@ -176,7 +209,9 @@ export function DesktopWindowFrame({
 
         <WindowFrameContext.Provider value={true}>
           <WindowFrameOffsetContext.Provider value={bodyTopOffset}>
-            <View style={styles.body}>{children}</View>
+            <WindowTitlebarActionContext.Provider value={chromeless ? null : setTitlebarAction}>
+              <View style={styles.body}>{children}</View>
+            </WindowTitlebarActionContext.Provider>
           </WindowFrameOffsetContext.Provider>
         </WindowFrameContext.Provider>
       </View>
@@ -264,6 +299,20 @@ const styles = StyleSheet.create({
     height: 26,
     justifyContent: 'center',
     width: 28,
+  },
+  actionButton: {
+    alignItems: 'center',
+    borderRadius: 7,
+    borderWidth: 1,
+    height: 26,
+    justifyContent: 'center',
+    paddingHorizontal: 9,
+  },
+  actionLabel: {
+    fontFamily: UI_FONT_FAMILY,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
   },
   controlGlyph: {
     fontFamily: UI_FONT_FAMILY,

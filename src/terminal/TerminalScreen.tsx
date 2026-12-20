@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import {MONO_FONT_FAMILY, UI_FONT_FAMILY} from '../ui/typography';
 import {useWindowFrameTopOffset} from '../screen/ScreenShell';
+import {WindowTitlebarActionContext} from '../desktop/DesktopWindowFrame';
 
 import nativeTerminalRuntime, {type Spec} from '../native/NativeTerminalRuntime';
 import {NativeTerminalInput} from '../native/NativeTerminalInput';
@@ -1076,6 +1077,16 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     if (!running || nativeSessionId === undefined) return;
     setSearchOpen(true);
   }, [nativeSessionId, running]);
+  // In a desktop window FIND sits in the titlebar, off the terminal's text.
+  const setTitlebarAction = React.useContext(WindowTitlebarActionContext);
+  const searchAvailable = nativeSessionId !== undefined && running && !searchOpen;
+  React.useEffect(() => {
+    if (setTitlebarAction === null) return undefined;
+    setTitlebarAction(searchAvailable
+      ? {label: 'FIND', accessibilityLabel: 'Search terminal scrollback', onPress: openSearch, testID: 'terminal-search-open'}
+      : undefined);
+    return () => setTitlebarAction(undefined);
+  }, [openSearch, searchAvailable, setTitlebarAction]);
   const closeSearch = React.useCallback(() => {
     setSearchOpen(false);
     setSearchQuery('');
@@ -1405,9 +1416,21 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     toolchain !== 'shell' && (state === 'starting' || state === 'running') &&
     (!readyMarkerSeenRef.current || appStarting);
   const showInstallProgress = installActive && !installLogVisible;
+  // The progress screen takes no typing, and the keyboard would cover it.
+  React.useEffect(() => {
+    if (!showInstallProgress) return;
+    nativeTerminalInputRef.current?.blur();
+    setKeyboardHideRequest(value => value >= Number.MAX_SAFE_INTEGER ? 1 : value + 1);
+  }, [showInstallProgress]);
   // An app that is already installed gets the short "Starting …" screen.
   const showStartup = !installActive && appStarting;
   const appExitVisible = appExit !== undefined && state === 'stopped';
+  // A program's title says what is running; once it has quit, drop it so the
+  // titlebar shows the window's own subtitle again.
+  React.useEffect(() => {
+    if (state !== 'stopped') return;
+    titleThrottle.push('');
+  }, [state, titleThrottle]);
   const installFailureVisible = installFailure !== undefined && state === 'error';
 
   return (
@@ -1422,7 +1445,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
               embedded={embedded}
               onBack={onBack}
               onHome={onHome}
-              onOpenSearch={nativeSessionId !== undefined && running ? openSearch : undefined}
+              onOpenSearch={nativeSessionId !== undefined && running && setTitlebarAction === null ? openSearch : undefined}
             />
           )}
           {searchOpen ? (
@@ -1572,7 +1595,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
               ref={nativeTerminalInputRef}
               sessionId={terminalInputSessionId}
               terminalEnabled={running && !copyTextOpen && !searchOpen}
-              terminalAutoFocus={!copyTextOpen && !searchOpen}
+              terminalAutoFocus={!copyTextOpen && !searchOpen && !showInstallProgress}
               ctrlActive={ctrlActive}
               altActive={altActive}
               ctrlLocked={ctrlLocked}
