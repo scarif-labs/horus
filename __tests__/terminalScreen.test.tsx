@@ -1136,7 +1136,10 @@ describe('TerminalScreen', () => {
     runtime.spec.listTerminalSessions = jest.fn().mockImplementation(async (request: {requestId: string}) => ({
       requestId: request.requestId,
       status: 'success' as const,
-      sessions: [{sessionId: 's-1-1', toolchain: 'opencode' as const, startedAtMs: Date.now() - 3 * 60_000}],
+      sessions: [
+        {sessionId: 's-1-1', toolchain: 'shell' as const, startedAtMs: Date.now() - 3 * 60_000, openedAtMs: 2},
+        {sessionId: 's-1-2', toolchain: 'shell' as const, startedAtMs: Date.now() - 2 * 60_000, openedAtMs: 1},
+      ],
     }));
     const client = new TerminalSessionClient(runtime.spec, handler => {
       runtime.listeners.push(handler);
@@ -1150,13 +1153,16 @@ describe('TerminalScreen', () => {
       await flushAsync();
     });
 
-    expect(renderer.root.findByProps({testID: 'session-limit-session-title-s-1-1'}).props.children).toBe('OpenCode');
+    expect(renderer.root.findByProps({testID: 'session-limit-session-title-s-1-1'}).props.children).toBe('Bare terminal 2');
+    expect(renderer.root.findByProps({testID: 'session-limit-session-title-s-1-2'}).props.children).toBe('Bare terminal');
     expect(renderer.root.findByProps({testID: 'session-limit-session-meta-s-1-1'}).props.children).toEqual(['Running ', '3 min']);
     expect(renderer.root.findByProps({testID: 'session-limit-warning-title'}).props.children).toEqual(['Close an app to open ', 'Codex']);
     // The key bar has nothing to type into while the limit screen covers the terminal.
     expect(renderer.root.findAllByProps({testID: 'terminal-key-return'})).toHaveLength(0);
     await ReactTestRenderer.act(async () => {
-      renderer.root.findByProps({testID: 'session-limit-terminate-s-1-1'}).props.onPress();
+      const close = renderer.root.findByProps({testID: 'session-limit-terminate-s-1-1'});
+      expect(close.props.accessibilityLabel).toBe('Close Bare terminal 2');
+      close.props.onPress();
       await flushAsync();
     });
     expect(runtime.stopCalls).toContain('s-1-1');

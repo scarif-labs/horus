@@ -26,8 +26,10 @@ class TerminalSessionJournalTest {
       journal.upsert(record)
       assertEquals(listOf(record), journal.read())
 
-      journal.upsert(record.copy(columns = 100))
-      assertEquals(100, journal.read().single().columns)
+      val restarted = record.copy(columns = 100, startedAtMs = 456L)
+      journal.upsert(restarted)
+      assertEquals(restarted, journal.read().single())
+      assertEquals(123L, journal.read().single().openedAtMs)
       journal.remove(record.sessionId)
       assertTrue(journal.read().isEmpty())
       assertTrue(!file.exists())

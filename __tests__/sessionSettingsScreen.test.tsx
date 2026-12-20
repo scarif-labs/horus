@@ -292,7 +292,7 @@ describe('SessionSettingsScreen (Direction A System Settings)', () => {
     });
   });
 
-  test('Accounts page links to Account and GitHub windows, and Help & about shows docs and appVersion', async () => {
+  test('Accounts opens account windows, and Help & about shows the version and external links', async () => {
     const onOpenAccount = jest.fn();
     const onOpenGithub = jest.fn();
     const openUrl = jest.fn(async () => undefined);
@@ -327,6 +327,8 @@ describe('SessionSettingsScreen (Direction A System Settings)', () => {
     );
     await press(renderer, 'settings-docs');
     expect(openUrl).toHaveBeenCalledWith('https://www.scariflabs.com/horus/docs');
+    await press(renderer, 'settings-wallpaper-credit');
+    expect(openUrl).toHaveBeenLastCalledWith('https://twitter.com/_OAK200');
 
     await ReactTestRenderer.act(async () => {
       renderer.unmount();

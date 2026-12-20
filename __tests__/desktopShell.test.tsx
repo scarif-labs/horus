@@ -1,5 +1,5 @@
 import React from 'react';
-import {Text} from 'react-native';
+import {Dimensions, Text} from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import {DesktopShell, type DesktopShellProps} from '../src/desktop/DesktopShell';
 import {ThemeProvider} from '../src/desktop/ThemeContext';
@@ -101,6 +101,44 @@ function makeProps(overrides: Partial<DesktopShellProps> = {}): DesktopShellProp
 }
 
 describe('DesktopShell', () => {
+  test('moves open apps into a menu on short landscape screens and keeps the launcher dock', async () => {
+    const props = makeProps();
+    const originalWindow = Dimensions.get('window');
+    let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
+    try {
+      await ReactTestRenderer.act(async () => {
+        Dimensions.set({window: {...originalWindow, width: 900, height: 410}});
+        renderer = ReactTestRenderer.create(
+          <ThemeProvider><DesktopShell {...props} /></ThemeProvider>,
+        );
+        await flushMicrotasks();
+      });
+      const root = renderer!.root;
+      expect(root.findAllByProps({testID: 'mac-windows-strip'})).toHaveLength(0);
+      expect(root.findByProps({testID: 'mac-glass-dock'})).toBeDefined();
+      await ReactTestRenderer.act(async () => {
+        root.findByProps({testID: 'mac-open-apps-trigger'}).props.onPress({
+          nativeEvent: {pageX: 820, pageY: 48},
+        });
+      });
+      await ReactTestRenderer.act(async () => {
+        root.findByProps({testID: 'mac-open-app-win-opencode'}).props.onPress();
+      });
+      expect(props.onFocusWindow).toHaveBeenCalledWith('win-opencode');
+
+      await ReactTestRenderer.act(async () => {
+        Dimensions.set({window: {...originalWindow, width: 900, height: 600}});
+      });
+      expect(root.findByProps({testID: 'mac-windows-strip'})).toBeDefined();
+      expect(root.findAllByProps({testID: 'mac-open-apps-trigger'})).toHaveLength(0);
+    } finally {
+      await ReactTestRenderer.act(async () => {
+        renderer?.unmount();
+        Dimensions.set({window: originalWindow});
+      });
+    }
+  });
+
   test('default macOS layout renders top bar, Omarchy widgets, Glass Dock, and NO desktop icons', async () => {
     const props = makeProps();
     let renderer!: ReactTestRenderer.ReactTestRenderer;

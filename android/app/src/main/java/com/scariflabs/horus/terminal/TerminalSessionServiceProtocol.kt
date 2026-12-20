@@ -51,6 +51,7 @@ object TerminalSessionServiceProtocol {
   const val KEY_EXCLUDE_SESSION_IDS = "excludeSessionIds"
   const val KEY_SESSIONS = "sessions"
   const val KEY_STARTED_AT_MS = "startedAtMs"
+  const val KEY_OPENED_AT_MS = "openedAtMs"
   const val KEY_BYTES = "bytes"
   const val KEY_BYTES_WRITTEN = "bytesWritten"
   const val KEY_SIGNAL = "signal"

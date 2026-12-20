@@ -6,7 +6,7 @@ import {InteractivePressable as Pressable} from '../ui/InteractivePressable';
 import {HarnessMark} from './harnessLogos';
 import type {TerminalSessionClient} from './session/sessionClient';
 import type {ActiveTerminalSession} from './session/sessionContract';
-import {formatSessionAge, sessionTitle, toolchainInstallLabel} from './toolchainLabels';
+import {distinctWindowLabels, formatSessionAge, sessionTitle, toolchainInstallLabel, type WindowLabelEntry} from './toolchainLabels';
 import {nextRequestId} from './terminalRequestId';
 import {readSessionSettings, type SessionSettingsResult} from './session/sessionSettings';
 import {uiColors} from './palette';
@@ -20,6 +20,7 @@ type SessionLimitOverlayProps = Readonly<{
   /** Called after the user closes a session, to retry starting this one. */
   onSessionFreed: () => Promise<void>;
   onBack?: () => void;
+  desktopWindows?: readonly WindowLabelEntry[];
   readSettings?: () => Promise<SessionSettingsResult>;
 }>;
 
@@ -27,7 +28,7 @@ type SessionLimitOverlayProps = Readonly<{
  * Shown instead of an app when the session limit is full: lists what is
  * running so the user can close one, and this app then opens.
  */
-export function SessionLimitOverlay({client, visible, toolchain, onSessionFreed, onBack, readSettings = readSessionSettings}: SessionLimitOverlayProps): React.JSX.Element | null {
+export function SessionLimitOverlay({client, visible, toolchain, onSessionFreed, onBack, desktopWindows = [], readSettings = readSessionSettings}: SessionLimitOverlayProps): React.JSX.Element | null {
   const [sessions, setSessions] = React.useState<readonly ActiveTerminalSession[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [closingId, setClosingId] = React.useState<string | undefined>();
@@ -89,6 +90,17 @@ export function SessionLimitOverlay({client, visible, toolchain, onSessionFreed,
 
   if (!visible) return null;
   const label = toolchainInstallLabel(toolchain);
+  const desktopIdBySession = new Map(
+    desktopWindows.flatMap(win => win.sessionId === undefined ? [] : [[win.sessionId, win.id] as const]),
+  );
+  const labels = distinctWindowLabels([
+    ...desktopWindows,
+    ...sessions.filter(session => !desktopIdBySession.has(session.sessionId)).map(session => ({
+      ...session,
+      id: session.sessionId,
+      title: sessionTitle(session),
+    })),
+  ]);
   return (
     <View pointerEvents="auto" style={styles.overlay} testID="session-limit-warning-overlay">
       <View style={styles.content} testID="session-limit-warning">
@@ -103,7 +115,7 @@ export function SessionLimitOverlay({client, visible, toolchain, onSessionFreed,
           {loading ? <ActivityIndicator color={uiColors.accent} style={styles.loading} testID="session-limit-sessions-loading" /> : null}
           {sessions.map(session => {
             const closing = closingId === session.sessionId;
-            const title = sessionTitle(session);
+            const title = labels.get(desktopIdBySession.get(session.sessionId) ?? session.sessionId) ?? sessionTitle(session);
             return (
               <View key={session.sessionId} style={styles.row} testID={`session-limit-session-${session.sessionId}`}>
                 <HarnessMark size={28} toolchain={session.toolchain} />

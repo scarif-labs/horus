@@ -46,7 +46,7 @@ import {launchDiagnostics, type TrustedSessionOperation, type TrustedSessionSnap
 import {openTrustedTerminalLink} from './terminalLinks';
 import {createTerminalTitleThrottle} from './terminalTitle';
 import {BrandMark} from './BrandMark';
-import {toolchainInstallLabel} from './toolchainLabels';
+import {toolchainInstallLabel, type WindowLabelEntry} from './toolchainLabels';
 import {nextRequestId} from './terminalRequestId';
 import {InteractivePressable as Pressable} from '../ui/InteractivePressable';
 import {uiColors, type ThemeTokens} from './palette';
@@ -87,6 +87,7 @@ export type TerminalScreenProps = Readonly<{
   existingSessionId?: string;
   /** Sessions other windows own; a new start never reattaches to one of them. */
   otherWindowSessionIds?: readonly string[];
+  desktopWindows?: readonly WindowLabelEntry[];
   /** App bootstrap already verified the rootfs and packaged PRoot. */
   runtimeReady?: boolean;
   stopSessionOnUnmount?: boolean;
@@ -241,7 +242,7 @@ const TerminalHeader = React.memo(function TerminalHeaderView({embedded = false,
 });
 
 
-export function TerminalScreen({client: providedClient, runtime = undefined, onBack, onGithubDeviceLogin, onHome, sessionCommand, completionMarker, onCompletion, onCommandFailure, onCommandFailureOutput, frozenOutput, existingSessionId, otherWindowSessionIds, runtimeReady = false, sizeWaitMs = SESSION_SIZE_WAIT_MS, stopSessionOnUnmount = true, toolchain = 'shell', embedded = false, theme, onSessionStarted, onSessionLimitRefused, onTitleChange, readOomSummary}: TerminalScreenProps): React.JSX.Element {
+export function TerminalScreen({client: providedClient, runtime = undefined, onBack, onGithubDeviceLogin, onHome, sessionCommand, completionMarker, onCompletion, onCommandFailure, onCommandFailureOutput, frozenOutput, existingSessionId, otherWindowSessionIds, desktopWindows, runtimeReady = false, sizeWaitMs = SESSION_SIZE_WAIT_MS, stopSessionOnUnmount = true, toolchain = 'shell', embedded = false, theme, onSessionStarted, onSessionLimitRefused, onTitleChange, readOomSummary}: TerminalScreenProps): React.JSX.Element {
   const mountedFrozenOutput = React.useRef(frozenOutput).current;
   const [viewport, setViewport] = React.useState({width: 0, height: 0});
   const viewportRef = React.useRef(viewport);
@@ -296,6 +297,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const keyboardOffset = embedded ? windowTopOffset : topInset;
   const terminalBg = theme?.terminalBg ?? TERMINAL_BACKGROUND;
   const accentColor = theme?.accent ?? uiColors.accent;
+  const copySelectionColor = 'rgba(255, 255, 255, 0.28)';
   const borderColor = theme?.borderSolid ?? uiColors.border;
   const onSessionStartedRef = React.useRef(onSessionStarted);
   onSessionStartedRef.current = onSessionStarted;
@@ -1517,7 +1519,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
                 testID="terminal-frozen-scroll">
                 <Text
                   selectable
-                  selectionColor={accentColor}
+                  selectionColor={copySelectionColor}
                   style={[styles.copyTextBody, {color: theme?.ink ?? uiColors.ink}]}
                   testID="terminal-frozen-output">
                   {mountedFrozenOutput}
@@ -1592,6 +1594,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
             ) : null}
             <SessionLimitOverlay
               client={client}
+              desktopWindows={desktopWindows}
               onBack={onHome ?? onBack}
               onSessionFreed={start}
               toolchain={toolchain}
@@ -1694,7 +1697,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
             {copyTextSnapshot === undefined && !copyTextUnavailable ? <Text style={styles.copyTextNotice}>Preparing terminal text…</Text> : null}
             {copyTextSnapshot?.text ? (
               <ScrollView contentContainerStyle={styles.copyTextContent} keyboardShouldPersistTaps="handled" style={styles.copyTextScroll} testID="terminal-copy-text-scroll">
-                <Text selectable selectionColor={accentColor} style={styles.copyTextBody} testID="terminal-copy-text-content">{copyTextSnapshot.text}</Text>
+                <Text selectable selectionColor={copySelectionColor} style={styles.copyTextBody} testID="terminal-copy-text-content">{copyTextSnapshot.text}</Text>
               </ScrollView>
             ) : copyTextSnapshot !== undefined && !copyTextUnavailable ? <Text style={styles.copyTextNotice}>The terminal is empty.</Text> : null}
           </View>

@@ -15,6 +15,7 @@ import {HARNESS_LOGO_SOURCES} from '../terminal/harnessLogos';
 import {EntryIcon} from '../ui/EntryIcon';
 import {InteractivePressable as Pressable} from '../ui/InteractivePressable';
 import {UI_FONT_FAMILY} from '../ui/typography';
+import {AnchoredMenu, AnchoredMenuItem, type MenuAnchor} from './AnchoredMenu';
 import {DockContextMenu, type DockMenuAnchor} from './DockContextMenu';
 import {
   RadialTickGauge,
@@ -312,6 +313,7 @@ export function MacDesktopView({
   maxWindows = 4,
   now,
   keyboardVisible,
+  compactLandscape = false,
   menuOpen,
   topInset,
   onToggleMenu,
@@ -329,11 +331,19 @@ export function MacDesktopView({
   // Lowering "Apps at once" closes nothing; the count can sit above it until apps close.
   const overSessionLimit = maxWindows > 0 && sessionCount > maxWindows;
   const [wallpaperMenu, setWallpaperMenu] = React.useState<WallpaperMenuAnchor | undefined>();
+  const [windowsMenu, setWindowsMenu] = React.useState<MenuAnchor | undefined>();
+  const gaugeSize = compactLandscape ? 46 : 58;
   const coachmarkWindow =
     coachmarkWindowId === undefined
       ? undefined
       : windows.find(win => win.id === coachmarkWindowId);
   const coachmarkActive = coachmarkWindow !== undefined;
+
+  React.useEffect(() => {
+    if (!compactLandscape || activeWindowId !== undefined || windows.length === 0) {
+      setWindowsMenu(undefined);
+    }
+  }, [activeWindowId, compactLandscape, windows.length]);
   const windowsScrollRef = React.useRef<React.ElementRef<typeof ScrollView>>(null);
   const pillLayoutsRef = React.useRef(new Map<string, Readonly<{x: number; width: number}>>());
   const [stripLayout, setStripLayout] = React.useState<Readonly<{y: number}>>({y: 0});
@@ -496,15 +506,51 @@ export function MacDesktopView({
           </Text>
         </Pressable>
 
-        {appVersion === undefined || appVersion.length === 0 ? null : (
-          <Text
-            numberOfLines={1}
-            style={[styles.topVersion, {color: theme.subdued}]}
-            testID="mac-top-version">
-            {`v${appVersion}`}
-          </Text>
-        )}
+        <View style={styles.topBarActions}>
+          {compactLandscape && windows.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{expanded: windowsMenu !== undefined}}
+              onPress={({nativeEvent: {pageX, pageY}}) => setWindowsMenu({x: pageX, y: pageY})}
+              style={[styles.menuTrigger, {backgroundColor: theme.panelRaised, borderColor: theme.borderSolid}]}
+              testID="mac-open-apps-trigger">
+              <Text style={[styles.menuHost, {color: theme.ink}]}>Open apps</Text>
+            </Pressable>
+          ) : null}
+          {appVersion === undefined || appVersion.length === 0 ? null : (
+            <Text
+              numberOfLines={1}
+              style={[styles.topVersion, {color: theme.subdued}]}
+              testID="mac-top-version">
+              {`v${appVersion}`}
+            </Text>
+          )}
+        </View>
       </WidgetSurface>
+
+      {compactLandscape && windowsMenu !== undefined ? (
+        <AnchoredMenu
+          anchor={windowsMenu}
+          onClose={() => setWindowsMenu(undefined)}
+          testID="mac-open-apps-menu"
+          title="Open apps"
+          visible>
+          <ScrollView style={styles.compactWindowsList}>
+            {windows.map(win => (
+              <AnchoredMenuItem
+                key={win.id}
+                detail={win.state === 'hibernated' ? 'Parked' : win.subtitle}
+                onPress={() => {
+                  setWindowsMenu(undefined);
+                  onFocusWindow(win.id);
+                }}
+                testID={`mac-open-app-${win.id}`}
+                title={windowLabels.get(win.id) ?? win.title}
+              />
+            ))}
+          </ScrollView>
+        </AnchoredMenu>
+      ) : null}
 
       {/* Workspace Bento: Upper Clock/System + Open Center Wallpaper + Lower Telemetry Dials */}
       <View style={styles.widgetsRegion} testID="mac-omarchy-widgets">
@@ -697,8 +743,8 @@ export function MacDesktopView({
             onPress={onOpenMemorySettings ?? (() => onLaunch('settings'))}
             style={styles.gaugeCardPressable}
             testID="mac-widget-memory">
-            <WidgetSurface style={styles.gaugeCard}>
-              <View style={styles.gaugeHeader}>
+            <WidgetSurface style={[styles.gaugeCard, compactLandscape && styles.compactGaugeCard]}>
+              <View style={[styles.gaugeHeader, compactLandscape && styles.compactGaugeHeader]}>
                 <Text style={[styles.gaugeEyebrow, {color: theme.muted}]}>
                   MEM
                 </Text>
@@ -708,7 +754,7 @@ export function MacDesktopView({
                   label={ramPressure.label}
                 />
               </View>
-              <View style={styles.gaugeBody}>
+              <View style={[styles.gaugeBody, compactLandscape && styles.compactGaugeBody]}>
                 <RadialTickGauge
                   color={ramColor}
                   ratio={
@@ -716,11 +762,11 @@ export function MacDesktopView({
                       ? null
                       : ramPressure.usedRatio
                   }
-                  size={58}
+                  size={gaugeSize}
                   valueText={ramPctText}
                 />
               </View>
-              <View style={styles.gaugeFooter}>
+              <View style={[styles.gaugeFooter, compactLandscape && styles.compactGaugeFooter]}>
                 <Text
                   numberOfLines={1}
                   style={[styles.gaugePrimary, {color: theme.ink}]}>
@@ -742,14 +788,14 @@ export function MacDesktopView({
             onPress={() => onLaunch('files')}
             style={styles.gaugeCardPressable}
             testID="mac-widget-storage">
-            <WidgetSurface style={styles.gaugeCard}>
-              <View style={styles.gaugeHeader}>
+            <WidgetSurface style={[styles.gaugeCard, compactLandscape && styles.compactGaugeCard]}>
+              <View style={[styles.gaugeHeader, compactLandscape && styles.compactGaugeHeader]}>
                 <Text style={[styles.gaugeEyebrow, {color: theme.muted}]}>
                   DISK
                 </Text>
                 <StatusPill color={theme.muted} label={storageTotalTag} />
               </View>
-              <View style={styles.gaugeBody}>
+              <View style={[styles.gaugeBody, compactLandscape && styles.compactGaugeBody]}>
                 <RadialTickGauge
                   color={storageColor}
                   ratio={
@@ -757,11 +803,11 @@ export function MacDesktopView({
                       ? null
                       : storage.usedRatio
                   }
-                  size={58}
+                  size={gaugeSize}
                   valueText={storagePctText}
                 />
               </View>
-              <View style={styles.gaugeFooter}>
+              <View style={[styles.gaugeFooter, compactLandscape && styles.compactGaugeFooter]}>
                 <Text
                   numberOfLines={1}
                   style={[styles.gaugePrimary, {color: theme.ink}]}>
@@ -777,8 +823,8 @@ export function MacDesktopView({
           </Pressable>
 
           <View style={styles.gaugeCardPressable} testID="mac-widget-power">
-            <WidgetSurface style={styles.gaugeCard}>
-              <View style={styles.gaugeHeader}>
+            <WidgetSurface style={[styles.gaugeCard, compactLandscape && styles.compactGaugeCard]}>
+              <View style={[styles.gaugeHeader, compactLandscape && styles.compactGaugeHeader]}>
                 <Text style={[styles.gaugeEyebrow, {color: theme.muted}]}>
                   PWR
                 </Text>
@@ -788,16 +834,16 @@ export function MacDesktopView({
                   label={thermal.label}
                 />
               </View>
-              <View style={styles.gaugeBody}>
+              <View style={[styles.gaugeBody, compactLandscape && styles.compactGaugeBody]}>
                 <RadialTickGauge
                   badgeText={batteryCharging ? '\u26A1' : undefined}
                   color={batteryColor}
                   ratio={batteryRatio}
-                  size={58}
+                  size={gaugeSize}
                   valueText={batteryPct === null ? '--' : String(batteryPct)}
                 />
               </View>
-              <View style={styles.gaugeFooter}>
+              <View style={[styles.gaugeFooter, compactLandscape && styles.compactGaugeFooter]}>
                 <Text
                   numberOfLines={1}
                   style={[
@@ -822,117 +868,119 @@ export function MacDesktopView({
       </View>
 
       {/* Dock-Side Active Windows Shelf (thumb-reachable) */}
-      <View
-        onLayout={event => setStripLayout({y: event.nativeEvent.layout.y})}
-        onTouchEnd={coachmarkActive ? dismissCoachmark : undefined}
-        style={coachmarkActive ? styles.coachmarkRaised : null}>
-        <WidgetSurface
-          borderColor={coachmarkActive ? theme.accent : undefined}
-          style={styles.windowsStrip}
-          testID="mac-windows-strip"
-          variant="bar">
-          <View style={styles.windowsCountWrap}>
-            <Text
-              // Always set: Android keeps a stale label when it goes back to undefined.
-              accessibilityLabel={
-                overSessionLimit
-                  ? `${sessionCount} apps running, limit ${maxWindows}. New apps wait until one closes.`
-                  : `${sessionCount} of ${maxWindows} apps running`
-              }
-              style={[
-                styles.windowsStripLabel,
-                {color: overSessionLimit ? theme.warning : theme.muted},
-              ]}
-              testID="mac-windows-count">
-              {`APPS ${sessionCount} / ${maxWindows}`}
-            </Text>
-          </View>
-          <View style={[styles.windowsDivider, {backgroundColor: theme.borderSoft}]} />
-          {windows.length === 0 ? (
-            <Text
-              numberOfLines={1}
-              style={[styles.windowsEmptyText, {color: theme.subdued}]}>
-              Tap dock to launch
-            </Text>
-          ) : (
-            <ScrollView
-              ref={windowsScrollRef}
-              contentContainerStyle={styles.windowsPillList}
-              horizontal
-              onLayout={event => {
-                setScrollFrameX(event.nativeEvent.layout.x);
-                setScrollFrameWidth(event.nativeEvent.layout.width);
-              }}
-              onScroll={event => setScrollOffsetX(event.nativeEvent.contentOffset.x)}
-              scrollEventThrottle={32}
-              showsHorizontalScrollIndicator={false}
-              style={styles.windowsScroll}>
-              {windows.map(win => {
-                const isFocused = win.id === activeWindowId || win.state === 'active';
-                const isHibernated = win.state === 'hibernated';
-                const label = windowLabels.get(win.id) ?? win.title;
-                const isCoachmarkTarget = coachmarkActive && win.id === coachmarkWindowId;
-                return (
-                  <Pressable
-                    key={win.id}
-                    accessibilityLabel={
-                      isHibernated
-                        ? `Resume parked window ${label}`
-                        : `Focus window ${label}`
-                    }
-                    accessibilityRole="button"
-                    onLayout={event => {
-                      const {x, width} = event.nativeEvent.layout;
-                      pillLayoutsRef.current.set(win.id, {x, width});
-                      if (win.id === coachmarkWindowId) setCoachmarkPillLayout({x, width});
-                    }}
-                    onPress={() => {
-                      if (coachmarkActive) dismissCoachmark();
-                      onFocusWindow(win.id);
-                    }}
-                    style={[
-                      styles.windowPill,
-                      pillMaxWidth === undefined ? null : {maxWidth: pillMaxWidth},
-                      {
-                        backgroundColor: isFocused || isCoachmarkTarget
-                          ? theme.accentDim
-                          : theme.panelRaised,
-                        borderColor: isFocused || isCoachmarkTarget
-                          ? theme.accent
-                          : isHibernated
-                            ? theme.warning
-                            : theme.borderSolid,
-                      },
-                      isCoachmarkTarget ? {boxShadow: `0 0 10px ${theme.accent}`} : null,
-                    ]}
-                    testID={`mac-window-pill-${win.id}`}>
-                    <View
-                      style={[
-                        styles.windowPillDot,
+      {compactLandscape ? null : (
+        <View
+          onLayout={event => setStripLayout({y: event.nativeEvent.layout.y})}
+          onTouchEnd={coachmarkActive ? dismissCoachmark : undefined}
+          style={coachmarkActive ? styles.coachmarkRaised : null}>
+          <WidgetSurface
+            borderColor={coachmarkActive ? theme.accent : undefined}
+            style={styles.windowsStrip}
+            testID="mac-windows-strip"
+            variant="bar">
+            <View style={styles.windowsCountWrap}>
+              <Text
+                // Always set: Android keeps a stale label when it goes back to undefined.
+                accessibilityLabel={
+                  overSessionLimit
+                    ? `${sessionCount} apps running, limit ${maxWindows}. New apps wait until one closes.`
+                    : `${sessionCount} of ${maxWindows} apps running`
+                }
+                style={[
+                  styles.windowsStripLabel,
+                  {color: overSessionLimit ? theme.warning : theme.muted},
+                ]}
+                testID="mac-windows-count">
+                {`APPS ${sessionCount} / ${maxWindows}`}
+              </Text>
+            </View>
+            <View style={[styles.windowsDivider, {backgroundColor: theme.borderSoft}]} />
+            {windows.length === 0 ? (
+              <Text
+                numberOfLines={1}
+                style={[styles.windowsEmptyText, {color: theme.subdued}]}>
+                Tap dock to launch
+              </Text>
+            ) : (
+              <ScrollView
+                ref={windowsScrollRef}
+                contentContainerStyle={styles.windowsPillList}
+                horizontal
+                onLayout={event => {
+                  setScrollFrameX(event.nativeEvent.layout.x);
+                  setScrollFrameWidth(event.nativeEvent.layout.width);
+                }}
+                onScroll={event => setScrollOffsetX(event.nativeEvent.contentOffset.x)}
+                scrollEventThrottle={32}
+                showsHorizontalScrollIndicator={false}
+                style={styles.windowsScroll}>
+                {windows.map(win => {
+                  const isFocused = win.id === activeWindowId || win.state === 'active';
+                  const isHibernated = win.state === 'hibernated';
+                  const label = windowLabels.get(win.id) ?? win.title;
+                  const isCoachmarkTarget = coachmarkActive && win.id === coachmarkWindowId;
+                  return (
+                    <Pressable
+                      key={win.id}
+                      accessibilityLabel={
                         isHibernated
-                          ? [styles.hibernatedDot, {borderColor: theme.warning}]
-                          : {
-                              backgroundColor: isFocused
-                                ? theme.accent
-                                : theme.muted,
-                            },
-                      ]}
-                    />
-                    <Text
-                      numberOfLines={1}
+                          ? `Resume parked window ${label}`
+                          : `Focus window ${label}`
+                      }
+                      accessibilityRole="button"
+                      onLayout={event => {
+                        const {x, width} = event.nativeEvent.layout;
+                        pillLayoutsRef.current.set(win.id, {x, width});
+                        if (win.id === coachmarkWindowId) setCoachmarkPillLayout({x, width});
+                      }}
+                      onPress={() => {
+                        if (coachmarkActive) dismissCoachmark();
+                        onFocusWindow(win.id);
+                      }}
                       style={[
-                        styles.windowPillTitle,
-                        {color: isHibernated ? theme.muted : theme.ink},
-                      ]}>
-                      {label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          )}
-        </WidgetSurface>
-      </View>
+                        styles.windowPill,
+                        pillMaxWidth === undefined ? null : {maxWidth: pillMaxWidth},
+                        {
+                          backgroundColor: isFocused || isCoachmarkTarget
+                            ? theme.accentDim
+                            : theme.panelRaised,
+                          borderColor: isFocused || isCoachmarkTarget
+                            ? theme.accent
+                            : isHibernated
+                              ? theme.warning
+                              : theme.borderSolid,
+                        },
+                        isCoachmarkTarget ? {boxShadow: `0 0 10px ${theme.accent}`} : null,
+                      ]}
+                      testID={`mac-window-pill-${win.id}`}>
+                      <View
+                        style={[
+                          styles.windowPillDot,
+                          isHibernated
+                            ? [styles.hibernatedDot, {borderColor: theme.warning}]
+                            : {
+                                backgroundColor: isFocused
+                                  ? theme.accent
+                                  : theme.muted,
+                              },
+                        ]}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.windowPillTitle,
+                          {color: isHibernated ? theme.muted : theme.ink},
+                        ]}>
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </WidgetSurface>
+        </View>
+      )}
 
       {/* Bottom Centered Floating macOS Dock */}
       {keyboardVisible ? null : (
@@ -1022,6 +1070,13 @@ const styles = StyleSheet.create({
     minWidth: 0,
     paddingHorizontal: 8,
     paddingVertical: 3,
+  },
+  topBarActions: {
+    alignItems: 'center',
+    flexDirection: 'row',
+  },
+  compactWindowsList: {
+    maxHeight: 196,
   },
   menuHost: {
     flexShrink: 1,
@@ -1172,6 +1227,28 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 9,
     width: '100%',
+  },
+  compactGaugeCard: {
+    gap: 4,
+    justifyContent: 'center',
+    minHeight: 66,
+    paddingRight: 60,
+    paddingVertical: 6,
+  },
+  compactGaugeHeader: {
+    flexWrap: 'wrap',
+    justifyContent: 'flex-start',
+  },
+  compactGaugeBody: {
+    bottom: 0,
+    justifyContent: 'center',
+    marginVertical: 0,
+    position: 'absolute',
+    right: 8,
+    top: 0,
+  },
+  compactGaugeFooter: {
+    alignItems: 'flex-start',
   },
   gaugeHeader: {
     alignItems: 'center',

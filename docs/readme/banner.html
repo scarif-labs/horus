@@ -5,7 +5,6 @@
 @font-face { font-family: Michroma; src: url(../../android/app/src/main/assets/fonts/Michroma.ttf); }
 @font-face { font-family: Fira; src: url(../../android/app/src/main/assets/fonts/FiraCode_bold.ttf); }
 @font-face { font-family: FiraReg; src: url(../../android/app/src/main/assets/fonts/FiraCode.ttf); }
-@font-face { font-family: Hiero; src: local("Noto Sans Egyptian Hieroglyphs"); }
 html, body { margin: 0; padding: 0; background: transparent; }
 * { box-sizing: border-box; }
 .card {
@@ -24,20 +23,8 @@ html, body { margin: 0; padding: 0; background: transparent; }
 }
 .right {
   position: absolute; top: 0; bottom: 0; right: 0; width: 515px;
-  padding: 32px 44px 28px 24px;
-  display: flex; flex-direction: column; justify-content: space-between;
-}
-.top-bar {
-  display: flex; justify-content: space-between; align-items: center;
-}
-.meta {
-  display: flex; align-items: center; gap: 10px;
-  font-family: Fira; font-size: 9.5px; letter-spacing: 2.2px; color: #8c9c94;
-}
-.dot-g { width: 6px; height: 6px; border-radius: 50%; background: #3bff9e; box-shadow: 0 0 8px #3bff9e; }
-.dot-r { width: 5px; height: 5px; border-radius: 50%; background: #f2606e; box-shadow: 0 0 8px #f2606e; }
-.hiero {
-  font-family: Hiero; font-size: 14px; letter-spacing: 7px; color: rgba(206,220,214,.32);
+  padding: 0 44px 0 24px;
+  display: flex; flex-direction: column; justify-content: center; gap: 40px;
 }
 .name {
   font-family: Michroma; font-size: 58px; letter-spacing: 15px; line-height: 1;
@@ -65,15 +52,10 @@ html, body { margin: 0; padding: 0; background: transparent; }
 <div class="card">
   <svg class="grid-lines" viewBox="0 0 880 330">
     <line x1="365" y1="0" x2="365" y2="330" stroke="#ffffff" stroke-opacity=".06" stroke-width="1"/>
-    <line x1="365" y1="74" x2="880" y2="74" stroke="#ffffff" stroke-opacity=".05" stroke-width="1"/>
     <circle cx="139" cy="165" r="142" fill="none" stroke="#3bff9e" stroke-opacity=".10" stroke-width="1" stroke-dasharray="3 7"/>
   </svg>
   <img class="giant-eye" src="../../assets/brand/horus-mark.png">
   <div class="right">
-    <div class="top-bar">
-      <div class="meta"><span class="dot-g"></span><span class="dot-r"></span>ARM64 LINUX · ANDROID · NO ROOT</div>
-      <div class="hiero">𓋹 𓊽 𓌀</div>
-    </div>
     <div>
       <div class="name">HORUS</div>
       <div class="sub">Real Alpine &amp; Debian terminal on your phone. Coding agents one tap away.</div>

@@ -76,6 +76,8 @@ export type DesktopShellProps = Readonly<{
 const TELEMETRY_POLL_MS = 8_000;
 const CLOCK_TICK_MS = 30_000;
 const WINDOW_DISMISS_TOUCH_GUARD_MS = 250;
+// Below this height, the full telemetry and window strip can crowd the dock.
+const COMPACT_LANDSCAPE_HEIGHT = 460;
 
 /** Harness and shell terminals keep running when minimized, so they get the coachmark. */
 function isRunningSessionWindow(entry: DesktopWindowEntry): boolean {
@@ -157,6 +159,9 @@ export function DesktopShell({
   const lastWindowDismissAtRef = React.useRef(0);
 
   const topInset = Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0;
+  const {width: screenWidth, height: screenHeight} = useWindowDimensions();
+  const isLandscape = screenWidth > screenHeight;
+  const compactLandscape = isLandscape && screenHeight < COMPACT_LANDSCAPE_HEIGHT;
 
   const activeWindow = React.useMemo(
     () =>
@@ -284,19 +289,20 @@ export function DesktopShell({
     if (previous === undefined || !isRunningSessionWindow(previous)) return;
     const minimized = windows.find(entry => entry.id === previous.id);
     if (minimized?.state !== 'minimized') return;
-    if (coachmarkKey === undefined || menuOpen || logoutVisible) return;
+    if (compactLandscape || coachmarkKey === undefined || menuOpen || logoutVisible) return;
     const count = coachmarkCountRef.current;
     if (count === undefined || count >= MINIMIZE_COACHMARK_MAX_SHOWS) return;
     coachmarkCountRef.current = count + 1;
     setCoachmarkWindowId(current => current ?? previous.id);
     void recordCoachmarkShown(coachmarkKey).catch(() => undefined);
-  }, [activeWindow, coachmarkKey, logoutVisible, menuOpen, recordCoachmarkShown, windows]);
+  }, [activeWindow, coachmarkKey, compactLandscape, logoutVisible, menuOpen, recordCoachmarkShown, windows]);
 
   const dismissCoachmark = React.useCallback(() => {
     setCoachmarkWindowId(undefined);
   }, []);
 
   const coachmarkVisible =
+    !compactLandscape &&
     coachmarkWindowId !== undefined &&
     activeWindow === undefined &&
     windows.some(entry => entry.id === coachmarkWindowId);
@@ -373,8 +379,7 @@ export function DesktopShell({
 
   // Landscape typing: the keyboard takes most of the height, so the status bar
   // and titlebar give their rows back to the terminal until it closes.
-  const {width: screenWidth, height: screenHeight} = useWindowDimensions();
-  const typingInLandscape = keyboardVisible && activeWindowFullscreen && screenWidth > screenHeight;
+  const typingInLandscape = keyboardVisible && activeWindowFullscreen && isLandscape;
 
   const bottomChromeHeight =
     keyboardVisible || activeWindowFullscreen ? 0 : MAC_DOCK_HEIGHT;
@@ -401,6 +406,7 @@ export function DesktopShell({
             activeWindowId={activeWindowId}
             appVersion={appVersion}
             coachmarkWindowId={coachmarkVisible ? coachmarkWindowId : undefined}
+            compactLandscape={compactLandscape}
             githubAccount={githubAccount}
             keyboardVisible={keyboardVisible}
             maxWindows={maxWindows}

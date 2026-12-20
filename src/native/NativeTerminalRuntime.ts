@@ -274,6 +274,8 @@ export type TerminalSessionSummary = {
   sessionId: string;
   toolchain: TerminalToolchainTarget;
   startedAtMs: number;
+  /** Original launch time, kept when the process is restarted. */
+  openedAtMs?: number;
   /** The command the session was started with, to start it again. */
   command?: string;
 };

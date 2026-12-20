@@ -1193,6 +1193,7 @@ class TerminalRuntimeModule(
             val sessionId = item.getString(TerminalSessionServiceProtocol.KEY_SESSION_ID)
             val target = item.getString(TerminalSessionServiceProtocol.KEY_TARGET)
             val startedAtMs = item.getLong(TerminalSessionServiceProtocol.KEY_STARTED_AT_MS, -1L)
+            val openedAtMs = item.getLong(TerminalSessionServiceProtocol.KEY_OPENED_AT_MS, startedAtMs)
             val command = item.getString(TerminalSessionServiceProtocol.KEY_COMMAND)
             val turnState = item.getString(TerminalSessionServiceProtocol.KEY_TURN_STATE)
             if (TerminalSessionContract.isValidSessionId(sessionId) &&
@@ -1204,6 +1205,7 @@ class TerminalRuntimeModule(
                   putString("sessionId", sessionId)
                   putString("toolchain", target)
                   putDouble("startedAtMs", startedAtMs.toDouble())
+                  putDouble("openedAtMs", openedAtMs.toDouble())
                   if (command != null && command.isNotEmpty() && command.length <= TerminalSessionContract.MAX_COMMAND_LENGTH) {
                     putString("command", command)
                   }
