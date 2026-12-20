@@ -1,8 +1,8 @@
 import React from 'react';
 import {Image} from 'react-native';
-import {useTheme} from '../desktop/ThemeContext';
 import type {TerminalToolchainTarget} from '../native/NativeTerminalRuntime';
 import {BrandMark} from './BrandMark';
+import {HarnessMarkTintContext} from './terminalHostContext';
 
 /**
  * The AI apps' marks (see harness-logos/README.md for their sources). They
@@ -23,9 +23,9 @@ function isHarnessLogo(toolchain: TerminalToolchainTarget): toolchain is Harness
 
 /** The app's own mark, or the Horus eye for the shell and GitHub CLI. */
 export function HarnessMark({toolchain, size}: Readonly<{toolchain: TerminalToolchainTarget; size: number}>): React.JSX.Element {
-  const theme = useTheme();
+  const markTint = React.useContext(HarnessMarkTintContext);
   if (!isHarnessLogo(toolchain)) return <BrandMark accessible={false} size={size} />;
-  const tint = toolchain === 'codex' ? theme.ink : undefined;
+  const tint = toolchain === 'codex' ? markTint : undefined;
   return (
     <Image
       accessibilityElementsHidden

@@ -14,7 +14,7 @@ import {THEME_WALLPAPERS} from '../../desktop/wallpapers';
 import {DISTRO_NAMES, type LinuxDistro, type NewProfileUser} from '../../profile/profileStore';
 import {ALPINE_ROOTFS, DEBIAN_ROOTFS} from '../../terminal/distroContract';
 import {ALPINE_MIRRORS, npmRegistryFor, rootfsUrl} from '../../terminal/downloadSources';
-import {installFailureDetails, provisioningInstallFailure} from '../../terminal/installFailure';
+import {installFailureCopy, installFailureDetails, provisioningInstallFailure} from '../../terminal/installFailure';
 import {installFailureIssueUrl} from '../../terminal/InstallFailedOverlay';
 import {THEME_IDS, THEME_META, THEMES} from '../../terminal/palette';
 import {readTerminalRuntimeStatus} from '../../terminal/runtimeStatus';
@@ -697,6 +697,7 @@ export function SetupAndKeysStep({
       ? provisioningInstallFailure(profile.errorCode, profile.diagnostics)
       : undefined;
 
+  const toolsCopy = toolsFailure && installFailureCopy(toolsFailure, 'shell');
   const reportToolsFailure = () => {
     if (toolsFailure === undefined) return;
     void (async () => {
@@ -883,7 +884,8 @@ export function SetupAndKeysStep({
       ) : profile.kind === 'failed' && profile.stage === 'alpine-tools' ? (
         <WidgetSurface style={styles.recoveryCard} testID="setup-tools-failed">
           <Notice
-            body="Skip for now and they’ll install when you first open a terminal."
+            body={toolsCopy === undefined ? 'Skip for now and they’ll install when you first open a terminal.'
+              : `${toolsCopy.reason} ${toolsCopy.advice} You can also skip and retry when you first open a terminal.`}
             title="Tools couldn’t be installed"
             tone="warning"
           />

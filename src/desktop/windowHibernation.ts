@@ -230,19 +230,14 @@ export function formatOomDiagnosticSummary(diag: OomExitDiagnostic): string {
         : 'This session';
 
   const hasPeak = Number.isFinite(diag.peakRssBytes) && diag.peakRssBytes > 0;
-  const hasAvail =
-    diag.availMemoryBytes !== undefined &&
-    Number.isFinite(diag.availMemoryBytes) &&
-    diag.availMemoryBytes > 0;
+  const available = diag.availMemoryBytes;
+  const memoryAtExit = available !== undefined && Number.isFinite(available) && available > 0
+    ? `The device had ${formatMegabytes(available)} MB available after the exit.`
+    : undefined;
 
-  if (hasPeak && hasAvail) {
-    return `${name} peaked at ${formatMegabytes(diag.peakRssBytes)} MB with ${formatMegabytes(diag.availMemoryBytes!)} MB free when Android stopped it.`;
-  }
   if (hasPeak) {
-    return `${name} peaked at ${formatMegabytes(diag.peakRssBytes)} MB when Android stopped it.`;
+    const peak = `${name} peaked at ${formatMegabytes(diag.peakRssBytes)} MB.`;
+    return memoryAtExit === undefined ? peak : `${peak} ${memoryAtExit}`;
   }
-  if (hasAvail) {
-    return `Android stopped ${name} with ${formatMegabytes(diag.availMemoryBytes!)} MB free.`;
-  }
-  return `Android stopped ${name} due to low memory.`;
+  return memoryAtExit ?? 'Diagnostics indicate memory pressure around the time of the exit.';
 }

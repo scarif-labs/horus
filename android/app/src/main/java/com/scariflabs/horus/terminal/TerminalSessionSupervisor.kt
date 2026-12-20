@@ -59,6 +59,7 @@ class TerminalSessionSupervisor(
     val columns: Int,
     /** Background utility PTYs such as GitHub queries do not consume a user slot. */
     val countsAgainstSessionLimit: Boolean = true,
+    val toolchainDistro: String? = null,
   )
 
   data class SessionExitInfo(
@@ -68,6 +69,10 @@ class TerminalSessionSupervisor(
     /** Who asked for the end: "process_exit" or the stop reason. */
     val reason: String,
     val waitStatusUndecodable: Boolean,
+    val stage: String? = null,
+    val agentVersion: String? = null,
+    val distro: String? = null,
+    val commandExitCode: Int? = null,
   )
 
   enum class SessionState { RUNNING, EXITED }
@@ -161,6 +166,7 @@ class TerminalSessionSupervisor(
         masterFd = spawned.masterFd,
         startedAtMs = clock(),
         countsAgainstSessionLimit = spec.countsAgainstSessionLimit,
+        toolchainDistro = spec.toolchainDistro,
         initialRows = spec.rows,
         initialColumns = spec.columns,
       )
@@ -459,6 +465,7 @@ class TerminalSessionSupervisor(
       val chunk = buffer.copyOf(read)
       val seq = session.outputSeq.incrementAndGet()
       session.totalOutputBytes.addAndGet(read.toLong())
+      session.diagnostics?.append(chunk)
       session.mirror.append(chunk)
       try {
         listener.onSessionOutput(session.id, seq, chunk)
@@ -509,13 +516,6 @@ class TerminalSessionSupervisor(
       // teardown observation agree about whether descendants remain.
       sweepSession(session)
       val decoded = TerminalSessionContract.decodeExitStatus(encodedStatus)
-      val info = SessionExitInfo(
-        sessionId = session.id,
-        exitCode = decoded?.exitCode,
-        signal = decoded?.signal,
-        reason = reason,
-        waitStatusUndecodable = decoded == null,
-      )
       session.exitEmitted.set(true)
       synchronized(session.outputCreditLock) {
         session.outputCreditLock.notifyAll()
@@ -530,6 +530,18 @@ class TerminalSessionSupervisor(
       }
       runCatching { backend.close(session.masterFd) }
       runCatching { session.reader.join(READER_DRAIN_JOIN_MS) }
+      val launch = session.diagnostics?.snapshot()
+      val info = SessionExitInfo(
+        sessionId = session.id,
+        exitCode = decoded?.exitCode,
+        signal = decoded?.signal,
+        reason = reason,
+        waitStatusUndecodable = decoded == null,
+        stage = launch?.stage,
+        agentVersion = launch?.agentVersion,
+        distro = session.toolchainDistro,
+        commandExitCode = launch?.commandExitCode,
+      )
       session.exitInfo = info
       try {
         listener.onSessionExit(info)
@@ -554,6 +566,7 @@ class TerminalSessionSupervisor(
     val masterFd: Int,
     val startedAtMs: Long,
     val countsAgainstSessionLimit: Boolean,
+    val toolchainDistro: String?,
     initialRows: Int,
     initialColumns: Int,
   ) {
@@ -573,6 +586,7 @@ class TerminalSessionSupervisor(
     val outputSeq = AtomicLong(0)
     val acknowledgedSeq = AtomicLong(0)
     val totalOutputBytes = AtomicLong(0)
+    val diagnostics = toolchainDistro?.let { SessionLaunchDiagnostics() }
     val mirror = BoundedOutputMirror()
     val reader = Thread({ readerLoop(this) }, "alpine-pty-reader-$id").apply { isDaemon = true }
     val reaper = Thread({ reaperLoop(this) }, "alpine-pty-reaper-$id").apply { isDaemon = true }

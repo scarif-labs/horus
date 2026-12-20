@@ -8,17 +8,13 @@ import {
 } from 'react-native';
 import {useTheme} from '../desktop/ThemeContext';
 import {uiColors} from '../ui/brand';
+import {useWindowFrameTopOffset} from '../terminal/terminalHostContext';
 
+export {useWindowFrameTopOffset, WindowFrameOffsetContext} from '../terminal/terminalHostContext';
 export const WindowFrameContext = React.createContext<boolean>(false);
-export const WindowFrameOffsetContext = React.createContext<number>(0);
 
 export function useIsInsideWindowFrame(): boolean {
   return React.useContext(WindowFrameContext);
-}
-
-/** Vertical offset (dp) from the top of the screen to the inner body of DesktopWindowFrame. */
-export function useWindowFrameTopOffset(): number {
-  return React.useContext(WindowFrameOffsetContext);
 }
 
 export type ScreenShellProps = Readonly<{

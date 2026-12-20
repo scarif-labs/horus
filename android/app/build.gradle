@@ -408,6 +408,11 @@ android {
         }
     }
     buildTypes {
+        debug {
+            if (project.hasProperty("horusHarnessCheck")) {
+                applicationIdSuffix ".harnesscheck"
+            }
+        }
         release {
             if (releaseStoreFile) {
                 signingConfig signingConfigs.release

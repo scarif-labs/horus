@@ -427,10 +427,35 @@ index 5c4d812..d6d4710 100644
 +#define shmget libandroid_shmget
 +#define shmctl libandroid_shmctl
  #endif
+diff --git a/src/extension/fake_id0/config.h b/src/extension/fake_id0/config.h
+index be0132d..f91c809 100644
+--- a/src/extension/fake_id0/config.h
++++ b/src/extension/fake_id0/config.h
+@@ -31,6 +31,12 @@ typedef struct {
+ 	 * a follow-up capset() lets a process retain CAP_SETUID/CAP_SETGID
+ 	 * across setresuid().  Cleared by execve, per Linux semantics. */
+ 	bool keep_caps;
++
++	/* The default guest handoff sets either no supplementary group
++	 * (setpriv) or one primary group (BusyBox su). A negative count
++	 * leaves getgroups on its original kernel path. */
++	int guest_group_count;
++	gid_t guest_group;
+ } Config;
+ 
+ #endif /* FAKE_ID0_CONFIG_H */
 diff --git a/src/extension/fake_id0/fake_id0.c b/src/extension/fake_id0/fake_id0.c
-index 9bd8dad..abd513d 100644
+index 9bd8dad..85f7387 100644
 --- a/src/extension/fake_id0/fake_id0.c
 +++ b/src/extension/fake_id0/fake_id0.c
+@@ -44,6 +44,7 @@
+ #include "syscall/syscall.h"
+ #include "syscall/sysnum.h"
+ #include "syscall/seccomp.h"
++#include "tracee/seccomp.h"
+ #include "syscall/chain.h"
+ #include "execve/execve.h"
+ #include "tracee/tracee.h"
 @@ -532,6 +532,24 @@ static int adjust_elf_auxv(Tracee *tracee, Config *config)
  	return 0;
  }
@@ -456,7 +481,7 @@ index 9bd8dad..abd513d 100644
  static int handle_perm_err_exit_end(Tracee *tracee, Config *config, bool even_if_not_root) {
  	word_t result;
  
-@@ -551,6 +569,15 @@ static int handle_perm_err_exit_end(Tracee *tracee, Config *config, bool even_if
+@@ -551,6 +569,16 @@ static int handle_perm_err_exit_end(Tracee *tracee, Config *config, bool even_if
  	if ((int) result != -EPERM && (int) result != -EACCES)
  		return 0;
  
@@ -473,6 +498,178 @@ index 9bd8dad..abd513d 100644
  	/* Force success if the tracee was supposed to have
  	 * the capability.  */
  	if (even_if_not_root || config->euid == 0) /* TODO: || HAS_CAP(...) */
+@@ -573,6 +601,53 @@ static int handle_getresgid_exit_end(Tracee *tracee, Config *config) {
+ 	return 0;
+ }
+ 
++#ifndef USERLAND
++static bool can_set_guest_groups(const Config *config)
++{
++	/* setpriv drops UID first, retaining CAP_SETGID with PR_SET_KEEPCAPS. */
++	return config->euid == 0 || (config->keep_caps && config->caps_active);
++}
++
++static bool supports_guest_group_list(Tracee *tracee, word_t sysnum)
++{
++#if defined(ARCH_ARM64)
++	/* Legacy 16-bit group syscalls keep their original handling. */
++	return get_abi(tracee) == ABI_DEFAULT || sysnum == PR_setgroups32 || sysnum == PR_getgroups32;
++#else
++	return false;
++#endif
++}
++
++static int set_guest_groups(Tracee *tracee, Config *config, word_t count, word_t address)
++{
++	gid_t group = 0;
++	int status;
++
++	if (!can_set_guest_groups(config))
++		return -EPERM;
++	if (count > 1)
++		return -EINVAL;
++	if (count == 1) {
++		status = read_data(tracee, &group, address, sizeof(group));
++		if (status < 0)
++			return status;
++	}
++	config->guest_group = group;
++	config->guest_group_count = count;
++	return 0;
++}
++
++static int get_guest_groups(Tracee *tracee, Config *config, int size, word_t address)
++{
++	if (size < 0 || (size > 0 && size < config->guest_group_count))
++		return -EINVAL;
++	if (size > 0 && config->guest_group_count == 1) {
++		int status = write_data(tracee, address, &config->guest_group, sizeof(config->guest_group));
++		if (status < 0)
++			return status;
++	}
++	return config->guest_group_count;
++}
++#endif
++
+ /**
+  * Adjust current @tracee's syscall parameters according to @config.
+  * This function always returns 0.
+@@ -816,17 +891,26 @@ static int handle_sysenter_end(Tracee *tracee, Config *config)
+ 	}
+ #endif /* ifndef USERLAND */
+ 
++#ifdef USERLAND
+ 	case PR_setgroups:
+ 	case PR_setgroups32:
+ 	case PR_getgroups:
+ 	case PR_getgroups32:
+-		/* TODO */
+-#ifdef USERLAND
+-	/* TODO: need to actually emulate these */
+-	//On Android, the system is returning gids that our rootfs knows nothing about
+-	//which is generating errors
+-	set_sysnum(tracee, PR_void);
+-	return 0;
++		/* USERLAND already exposes an empty guest supplementary group list. */
++		set_sysnum(tracee, PR_void);
++		return 0;
++#else
++	case PR_setgroups:
++	case PR_setgroups32:
++		/* The guest handoff must not depend on Android's real groups. */
++		if (supports_guest_group_list(tracee, sysnum) && peek_reg(tracee, ORIGINAL, SYSARG_1) <= 1)
++			set_sysnum(tracee, PR_void);
++		return 0;
++	case PR_getgroups:
++	case PR_getgroups32:
++		if (supports_guest_group_list(tracee, sysnum) && config->guest_group_count >= 0)
++			set_sysnum(tracee, PR_void);
++		return 0;
+ #endif
+ 
+ 	default:
+@@ -1017,12 +1101,31 @@ static int handle_sysexit_end(Tracee *tracee, Config *config)
+ 		return 0;
+ #endif
+ 
+-	case PR_setdomainname:
+-	case PR_sethostname:
+ #ifndef USERLAND
+ 	case PR_setgroups:
+ 	case PR_setgroups32:
++		if (get_sysnum(tracee, CURRENT) == PR_void) {
++			int status = set_guest_groups(tracee, config,
++				peek_reg(tracee, ORIGINAL, SYSARG_1), peek_reg(tracee, ORIGINAL, SYSARG_2));
++			poke_reg(tracee, SYSARG_RESULT, status);
++			return 0;
++		}
++		if ((int) peek_reg(tracee, CURRENT, SYSARG_RESULT) == 0)
++			config->guest_group_count = -1;
++		return handle_perm_err_exit_end(tracee, config, false);
++
++	case PR_getgroups:
++	case PR_getgroups32:
++		if (get_sysnum(tracee, CURRENT) == PR_void) {
++			int status = get_guest_groups(tracee, config,
++				(int) peek_reg(tracee, ORIGINAL, SYSARG_1), peek_reg(tracee, ORIGINAL, SYSARG_2));
++			poke_reg(tracee, SYSARG_RESULT, status);
++		}
++		return 0;
+ #endif
++
++	case PR_setdomainname:
++	case PR_sethostname:
+ 	case PR_mknod:
+ 	case PR_mknodat:
+ 	case PR_capset:
+@@ -1174,8 +1277,12 @@ static int handle_sysexit_start(Tracee *tracee, Config *config) {
+ 	if (!tracee->skip_proot_loader)
+ 		adjust_elf_auxv(tracee, config);
+ 
+-	/* Linux clears PR_SET_KEEPCAPS on execve. */
++	/* Linux clears PR_SET_KEEPCAPS on execve. A permanent UID drop
++	 * with KEEPCAPS may retain privileges through the handoff, but a
++	 * normal non-root executable starts without those privileges. */
+ 	config->keep_caps = false;
++	if (config->ruid != 0 && config->euid != 0 && config->suid != 0)
++		config->caps_active = false;
+ 
+ 	status = stat(tracee->host_exe, &mode);
+ 	if (status < 0)
+@@ -1241,6 +1348,8 @@ int fake_id0_callback(Extension *extension, ExtensionEvent event, intptr_t data1
+ 		config->fsgid = gid;
+ 		config->caps_active = (uid == 0);
+ 		config->keep_caps = false;
++		config->guest_group_count = -1;
++		config->guest_group = 0;
+ 			/* Set the umask to the typical linux value. */
+ 			config->umask = 022;
+ 
+@@ -1358,6 +1467,26 @@ int fake_id0_callback(Extension *extension, ExtensionEvent event, intptr_t data1
+ 		int status;
+ 
+ 		switch (sysnum) {
++#ifndef USERLAND
++		case PR_setgroups:
++		case PR_setgroups32:
++			if (!supports_guest_group_list(tracee, sysnum) || peek_reg(tracee, CURRENT, SYSARG_1) > 1)
++				return 0;
++			status = set_guest_groups(tracee, config,
++				peek_reg(tracee, CURRENT, SYSARG_1), peek_reg(tracee, CURRENT, SYSARG_2));
++			return status < 0 ? status : 1;
++
++		case PR_getgroups:
++		case PR_getgroups32:
++			if (!supports_guest_group_list(tracee, sysnum) || config->guest_group_count < 0)
++				return 0;
++			status = get_guest_groups(tracee, config,
++				(int) peek_reg(tracee, CURRENT, SYSARG_1), peek_reg(tracee, CURRENT, SYSARG_2));
++			set_result_after_seccomp(tracee, status);
++			return 2;
++#endif
+ 
+ 		case PR_setuid:
+ 		case PR_setuid32:
 diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2symlink/link2symlink.c
 --- a/src/extension/link2symlink/link2symlink.c
 +++ b/src/extension/link2symlink/link2symlink.c
@@ -1040,3 +1237,17 @@ index 827d9cf..0b0693e 100644
  extern int link2symlink_callback(Extension *extension, ExtensionEvent event, intptr_t d1, intptr_t d2);
  extern int fix_symlink_size_callback(Extension *extension, ExtensionEvent event, intptr_t d1, intptr_t d2);
  #if defined(__ANDROID__) || defined(__BIONIC__)
+diff --git a/src/tracee/statx.c b/src/tracee/statx.c
+--- a/src/tracee/statx.c
++++ b/src/tracee/statx.c
+@@ -113,6 +113,10 @@ int handle_statx_syscall(Tracee *tracee, bool from_sigsys) {
+ 			state.statx_buf.stx_btime.tv_sec = stat_buf.st_ctim.tv_sec;
+ 			state.statx_buf.stx_btime.tv_nsec = stat_buf.st_ctim.tv_nsec;
+ 		}
++		/* statx reports the filesystem device even for ordinary files.
++		 * Keep guest stat and Android's stat consistent on old kernels. */
++		state.statx_buf.stx_dev_major = major(stat_buf.st_dev);
++		state.statx_buf.stx_dev_minor = minor(stat_buf.st_dev);
+ 		state.statx_buf.stx_rdev_major = major(stat_buf.st_rdev);
+ 		state.statx_buf.stx_rdev_minor = minor(stat_buf.st_rdev);
+ 		state.updated_stats = true;

@@ -277,6 +277,7 @@ class TerminalRuntimeModule(
         emitSessionEvent(SessionEventKind.EXIT) {
           Arguments.createMap().apply {
             putString("type", "exit")
+            putLaunchDiagnostics(event)
             putString("sessionId", sessionId)
             putString("reason", reason)
             if (event.containsKey(TerminalSessionServiceProtocol.KEY_EXIT_CODE)) {
@@ -288,6 +289,15 @@ class TerminalRuntimeModule(
           }
         }
       }
+    }
+  }
+
+  private fun WritableMap.putLaunchDiagnostics(data: Bundle) {
+    data.getString(TerminalSessionServiceProtocol.KEY_EXIT_STAGE)?.let { putString("stage", it) }
+    data.getString(TerminalSessionServiceProtocol.KEY_AGENT_VERSION)?.let { putString("agentVersion", it) }
+    data.getString(TerminalSessionServiceProtocol.KEY_EXIT_DISTRO)?.let { putString("distro", it) }
+    if (data.containsKey(TerminalSessionServiceProtocol.KEY_COMMAND_EXIT)) {
+      putInt("commandExitCode", data.getInt(TerminalSessionServiceProtocol.KEY_COMMAND_EXIT))
     }
   }
 
@@ -1272,6 +1282,7 @@ class TerminalRuntimeModule(
       putDouble("firstAvailableSeq", response.getLong(TerminalSessionServiceProtocol.KEY_FIRST_AVAILABLE_SEQ, 1L).toDouble())
       putDouble("lastEmittedSeq", response.getLong(TerminalSessionServiceProtocol.KEY_LAST_EMITTED_SEQ, 0L).toDouble())
       putBoolean("replayAvailable", response.getBoolean(TerminalSessionServiceProtocol.KEY_REPLAY_AVAILABLE, false))
+      putLaunchDiagnostics(response)
       if (response.containsKey(TerminalSessionServiceProtocol.KEY_EXIT_CODE)) {
         putInt("exitCode", response.getInt(TerminalSessionServiceProtocol.KEY_EXIT_CODE))
       }

@@ -13,6 +13,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -113,12 +114,13 @@ class Pr23RuntimeDeviceTest {
 
       run(launcher.toolchainProvisionLaunchSpec(rootfs, paths.home, "codex"), 480)
       assertTrue("native ARM64 payload was not ready", launcher.hasProvisionedToolchain(rootfs, paths.home, "codex"))
+      assertEquals(HarnessInstall.CODEX_VERSION, launcher.installedAgentVersion(paths.home, "codex"))
+      assertNotNull(launcher.installedAgentPayload(paths.home, "codex"))
       val codex = run(launcher.interactiveShellLaunchSpec(rootfs, paths.home, sessionCommand = """
         set -eu
         /root/.local/bin/codex --version
-        node --input-type=commonjs -e 'const root = process.env.HOME + "/.local/lib/node_modules/@openai/codex"; const p = require.resolve("@openai/codex-linux-arm64/package.json", {paths:[root]}); console.log("PR23_CODEX_ARM64_OK " + require(p).version)'
       """.trimIndent()), 60)
-      assertTrue(codex.contains("codex-cli ") && codex.contains("PR23_CODEX_ARM64_OK"))
+      assertTrue(codex.contains("codex-cli ${HarnessInstall.CODEX_VERSION}"))
       run(launcher.interactiveShellLaunchSpec(rootfs, paths.home, sessionCommand = "apk add --no-cache --no-progress dotnet10-sdk"))
       val dotnet = run(launcher.interactiveShellLaunchSpec(rootfs, paths.home, sessionCommand = """
         set -eu
@@ -173,12 +175,13 @@ class Pr23RuntimeDeviceTest {
       run(launcher.toolchainProvisionLaunchSpec(root, paths.home, "codex"))
       assertTrue(launcher.hasProvisionedToolchain(root, paths.home, "codex"))
       val check = File(paths.home, "recovery.sh").apply { writeText(
-        "set -eu\n" + ProotSessionLauncher.CODEX_INSTALL_SCRIPT + """
+        "set -eu\n" + HarnessInstall.SCRIPT + """
 
-        codex_works() { echo unexpected-probe >&2; return 99; }
+        agent_probe() { echo unexpected-probe >&2; return 99; }
         npm() { echo unexpected-download >&2; return 99; }
-        install_codex_package
-        codex_stamped
+        agent_name_and_version codex
+        ensure_agent reuse
+        validated_agent_version "${'$'}agent_launcher"
         mkdir -p /root/links /workspace/links
         printf surviving > /usr/root-only
         ln /usr/root-only /root/links/survivor

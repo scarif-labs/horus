@@ -18,8 +18,7 @@ import {
   View,
 } from 'react-native';
 import {MONO_FONT_FAMILY, UI_FONT_FAMILY} from '../ui/typography';
-import {useWindowFrameTopOffset} from '../screen/ScreenShell';
-import {WindowTitlebarActionContext} from '../desktop/DesktopWindowFrame';
+import {useWindowFrameTopOffset, WindowTitlebarActionContext} from './terminalHostContext';
 
 import nativeTerminalRuntime, {type Spec} from '../native/NativeTerminalRuntime';
 import {NativeTerminalInput} from '../native/NativeTerminalInput';
@@ -43,7 +42,7 @@ import {
 } from './runtimeStatus';
 import type {TerminalToolchainTarget} from '../native/NativeTerminalRuntime';
 import {findGithubDeviceCode, findGithubDeviceLoginUrl} from '../projects/githubDeviceLogin';
-import type {TrustedSessionOperation, TrustedSessionSnapshot} from './session/sessionContract';
+import {launchDiagnostics, type TrustedSessionOperation, type TrustedSessionSnapshot} from './session/sessionContract';
 import {openTrustedTerminalLink} from './terminalLinks';
 import {createTerminalTitleThrottle} from './terminalTitle';
 import {BrandMark} from './BrandMark';
@@ -58,8 +57,8 @@ import {terminalTextFromRows, type TerminalTextSnapshot} from './terminalText';
 import {TerminalControls, type TerminalArrow} from './TerminalControls';
 import {AppExitedOverlay, appExitIssueUrl, type AppExit} from './AppExitedOverlay';
 import {InstallFailedOverlay, installFailureIssueUrl} from './InstallFailedOverlay';
-import {sanitizeProvisionLog, safeExitCode, safeProvisionStage} from './provisioningDiagnostics';
-import {classifyInstallFailure, cleanInstallLog, INSTALL_LOG_TAIL_CHARS, type InstallFailure, type InstallFailureKind} from './installFailure';
+import {sanitizeProvisionLog, safeExitCode, safeExitSignal, safeProvisionStage} from './provisioningDiagnostics';
+import {classifyInstallFailure, cleanInstallLog, killedBySystem, INSTALL_LOG_TAIL_CHARS, type InstallFailure, type InstallFailureKind} from './installFailure';
 import {readDeviceSnapshot} from '../device/deviceSnapshot';
 
 export type TerminalScreenProps = Readonly<{
@@ -182,6 +181,7 @@ function exitFromSnapshot(sessionId: string, snapshot: Extract<TrustedSessionSna
   return {
     sessionId,
     reason: snapshot.exitReason ?? 'process_exit',
+    ...launchDiagnostics(snapshot),
     ...(snapshot.exitCode !== undefined ? {exitCode: snapshot.exitCode} : {}),
     ...(snapshot.signal !== undefined ? {signal: snapshot.signal} : {}),
   };
@@ -475,26 +475,31 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const showInstallFailure = React.useCallback((kind?: InstallFailureKind, exit?: TerminalSessionExitView, errorCode?: string) => {
     if (completionMarker !== undefined) return;
     const rawLog = installLogRef.current;
-    const stage = installStageRef.current;
+    const stage = safeProvisionStage(exit?.stage) ?? installStageRef.current;
     const log = cleanInstallLog(rawLog);
     const commandExit = Array.from(rawLog.matchAll(/^HORUS_INSTALL_COMMAND_EXIT=(\d{1,3})\r?$/gm)).pop()?.[1];
-    const commandExitCode = safeExitCode(Number(commandExit));
+    const commandExitCode = exit?.commandExitCode ?? safeExitCode(Number(commandExit));
     const exitCode = safeExitCode(exit?.exitCode);
+    const exitSignal = safeExitSignal(exit?.signal);
     setInstallFailure({
-      kind: kind ?? classifyInstallFailure(rawLog, stage, undefined),
+      ...launchDiagnostics(exit ?? {}),
+      kind: kind ?? classifyInstallFailure(rawLog, stage, undefined, errorCode === undefined && exit?.reason !== 'user_stop' && killedBySystem({exitCode, commandExitCode, signal: exitSignal})),
       ...(stage === undefined ? {} : {stage}), ...(log === undefined ? {} : {log}),
       ...(errorCode === undefined ? {} : {errorCode}),
       diagnostics: {
         outcome: errorCode !== undefined ? 'not_started' : exit?.reason === 'user_stop' ? 'cancelled' : exitCode === 0 ? 'incomplete' : 'failed',
         ...(safeProvisionStage(stage) === undefined ? {} : {stage: safeProvisionStage(stage)}),
         ...(safeExitCode(exitCode) === undefined ? {} : {exitCode: safeExitCode(exitCode)}),
+        ...(exitSignal === undefined ? {} : {signal: exitSignal}),
         ...(commandExitCode === undefined ? {} : {commandExitCode}),
         log: sanitizeProvisionLog(rawLog),
       },
     });
+    const generation = startGenerationRef.current;
     void readDeviceSnapshot().then(snapshot => {
-      if (!mountedRef.current || snapshot?.online !== false) return;
-      setInstallFailure(current => current === undefined ? current : {...current, kind: 'offline'});
+      if (!mountedRef.current || generation !== startGenerationRef.current || snapshot?.online !== false) return;
+      setInstallFailure(current => current?.kind === 'network' || current?.kind === 'unknown'
+        ? {...current, kind: 'offline'} : current);
     });
   }, [completionMarker]);
 
@@ -536,8 +541,11 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
         .join('').split('\n').map(line => line.trimEnd()).join('\n').trim();
       return text && text.length > 0 ? text : undefined;
     };
-    // A resumed session is assumed installed, so its failed stage counts too.
-    if (!installReadyRef.current || installStageRef.current?.endsWith('_failed') === true) {
+    // An exited PTY retains its original phase even when the replay ring lost the ready marker.
+    const duringInstall = exit.stage === undefined
+      ? !installReadyRef.current || installStageRef.current?.endsWith('_failed') === true
+      : exit.stage !== 'session' && exit.stage !== 'user_switch' && exit.stage !== 'ready';
+    if (duringInstall) {
       activeSessionRef.current = undefined;
       setState('error');
       setError(toolchainInstallError(toolchain));
@@ -567,6 +575,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
         : Promise.resolve(localScreen);
     if (shouldShowAppExit && screenPromise !== undefined) {
       const exitInfo: AppExit = {
+        ...launchDiagnostics(exit),
         ...(exit.exitCode !== undefined ? {exitCode: exit.exitCode} : {}),
         ...(exit.signal !== undefined ? {signal: exit.signal} : {}),
       };
@@ -1267,7 +1276,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     if (appExit === undefined) return;
     void (async () => {
       const status = await readRuntimeStatus().catch(() => undefined);
-      const url = appExitIssueUrl(toolchain, appExit, {
+      const url = appExitIssueUrl(toolchain, {...appExit, ...(oomSummary ? {memoryPressure: true} : {})}, {
         ...(status !== undefined && status.kind !== 'error' ? {appVersion: status.appVersion} : {}),
         androidVersion: String(Platform.Version),
       });
@@ -1275,7 +1284,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
         if (mountedRef.current) setError('link_unavailable');
       });
     })();
-  }, [appExit, readRuntimeStatus, toolchain]);
+  }, [appExit, oomSummary, readRuntimeStatus, toolchain]);
 
   const reportInstallFailure = React.useCallback(() => {
     if (installFailure === undefined) return;

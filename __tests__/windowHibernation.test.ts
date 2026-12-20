@@ -400,7 +400,7 @@ describe('formatOomDiagnosticSummary & AppExitedOverlay OOM rendering', () => {
       recordedAtMs: 100,
     };
     expect(formatOomDiagnosticSummary(fullDiag)).toBe(
-      'OpenCode peaked at 690 MB with 180 MB free when Android stopped it.',
+      'OpenCode peaked at 690 MB. The device had 180 MB available after the exit.',
     );
 
     expect(
@@ -410,7 +410,7 @@ describe('formatOomDiagnosticSummary & AppExitedOverlay OOM rendering', () => {
         likelyOom: true,
         recordedAtMs: 100,
       }),
-    ).toBe('Claude Code peaked at 512 MB when Android stopped it.');
+    ).toBe('Claude Code peaked at 512 MB.');
 
     expect(
       formatOomDiagnosticSummary({
@@ -420,7 +420,7 @@ describe('formatOomDiagnosticSummary & AppExitedOverlay OOM rendering', () => {
         likelyOom: true,
         recordedAtMs: 100,
       }),
-    ).toBe('Android stopped node with 95 MB free.');
+    ).toBe('The device had 95 MB available after the exit.');
 
     expect(
       formatOomDiagnosticSummary({
@@ -428,7 +428,7 @@ describe('formatOomDiagnosticSummary & AppExitedOverlay OOM rendering', () => {
         likelyOom: true,
         recordedAtMs: 100,
       }),
-    ).toBe('Android stopped This session due to low memory.');
+    ).toBe('Diagnostics indicate memory pressure around the time of the exit.');
   });
 
   test('AppExitedOverlay renders oomSummary when provided and omits it when absent', async () => {
@@ -453,7 +453,7 @@ describe('formatOomDiagnosticSummary & AppExitedOverlay OOM rendering', () => {
       );
     });
     expect(renderer.root.findByProps({testID: 'terminal-app-exited-oom'}).props.children).toBe(
-      'OpenCode peaked at 690 MB with 180 MB free when Android stopped it.',
+      'OpenCode peaked at 690 MB. The device had 180 MB available after the exit.',
     );
     await ReactTestRenderer.act(async () => {
       renderer.unmount();
@@ -488,7 +488,7 @@ describe('formatOomDiagnosticSummary & AppExitedOverlay OOM rendering', () => {
       );
     });
     expect(renderer.root.findByProps({testID: 'terminal-app-exited-detail'}).props.children).toBe(
-      'Exit code 137 · killed (signal 9)',
+      'Exit code 137 · possible SIGKILL',
     );
     expect(renderer.root.findAllByProps({testID: 'terminal-app-exited-oom-box'})).toHaveLength(0);
     await ReactTestRenderer.act(async () => {

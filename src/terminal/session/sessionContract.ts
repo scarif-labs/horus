@@ -1,3 +1,4 @@
+import {safeProvisionStage} from '../provisioningDiagnostics';
 import type {
   DetachTerminalSessionRequest,
   DetachTerminalSessionResponse,
@@ -148,7 +149,29 @@ function isValidSessionSignalName(value: unknown): value is string {
   return typeof value === 'string' && SIGNAL_NAME_PATTERN.test(value);
 }
 
+export type LaunchDiagnostics = Readonly<{
+  stage?: string;
+  agentVersion?: string;
+  distro?: string;
+  commandExitCode?: number;
+}>;
+
+const launchKeys = ['stage', 'agentVersion', 'distro', 'commandExitCode'] as const;
+
+export function launchDiagnostics(value: LaunchDiagnostics): LaunchDiagnostics {
+  return {
+    ...(value.stage !== undefined ? {stage: value.stage} : {}),
+    ...(value.agentVersion !== undefined ? {agentVersion: value.agentVersion} : {}),
+    ...(value.distro !== undefined ? {distro: value.distro} : {}),
+    ...(value.commandExitCode !== undefined ? {commandExitCode: value.commandExitCode} : {}),
+  };
+}
+
 function hasValidExitFields(value: Record<string, unknown>): boolean {
+  if (value.stage !== undefined && value.stage !== 'user_switch' && value.stage !== 'session' && safeProvisionStage(value.stage) === undefined) return false;
+  if (value.agentVersion !== undefined && (typeof value.agentVersion !== 'string' || !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(value.agentVersion))) return false;
+  if (value.distro !== undefined && value.distro !== 'alpine' && value.distro !== 'debian') return false;
+  if (value.commandExitCode !== undefined && !isSafeIntegerInRange(value.commandExitCode, 0, 255)) return false;
   if (value.exitCode !== undefined && !isSafeIntegerInRange(value.exitCode, 0, 255)) {
     return false;
   }
@@ -580,6 +603,7 @@ export function isSubscribeSessionEventsResponse(
       'firstAvailableSeq',
       'lastEmittedSeq',
       'replayAvailable',
+      ...launchKeys,
       'exitCode',
       'signal',
       'exitReason',
@@ -605,6 +629,7 @@ export function isSubscribeSessionEventsResponse(
     return (
       value.exitCode === undefined &&
       value.signal === undefined &&
+      launchKeys.every(key => value[key] === undefined) &&
       value.exitReason === undefined
     );
   }
@@ -669,7 +694,7 @@ export function isTerminalSessionExitEvent(
 ): value is TerminalSessionExitEvent {
   if (
     !isRecord(value) ||
-    !hasOnlyKeys(value, ['type', 'sessionId', 'reason', 'exitCode', 'signal']) ||
+    !hasOnlyKeys(value, ['type', 'sessionId', 'reason', 'exitCode', 'signal', ...launchKeys]) ||
     value.type !== 'exit' ||
     !isValidTerminalSessionId(value.sessionId) ||
     !nonEmptyString(value.reason) ||
@@ -725,7 +750,7 @@ export type TrustedSessionStop = Readonly<
 >;
 
 export type TrustedSessionSnapshot = Readonly<
-  | {
+  | (LaunchDiagnostics & {
       kind: 'success';
       sessionId: string;
       sessionState: 'running' | 'exited';
@@ -735,7 +760,7 @@ export type TrustedSessionSnapshot = Readonly<
       exitCode?: number;
       signal?: string;
       exitReason?: string;
-    }
+    })
   | {kind: 'error'; errorCode: TerminalSessionOperationErrorCode}
 >;
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import {NativeModules} from 'react-native';
+import {Image, NativeModules, StyleSheet} from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import {
   DEFAULT_DESKTOP_PREFERENCES,
@@ -21,6 +21,7 @@ import {
   type DesktopPreferencesContextValue,
 } from '../src/desktop/ThemeContext';
 import {getThemeWallpaper, THEME_WALLPAPERS} from '../src/desktop/wallpapers';
+import {HarnessMark} from '../src/terminal/harnessLogos';
 import {
   getThemeTokens,
   isThemeId,
@@ -393,7 +394,7 @@ describe('ThemeContext & ThemeProvider', () => {
     function Probe() {
       observedTheme = useTheme();
       observedCtx = useDesktopPreferences();
-      return null;
+      return React.createElement(HarnessMark, {size: 24, toolchain: 'codex'});
     }
 
     let renderer!: ReactTestRenderer.ReactTestRenderer;
@@ -402,6 +403,7 @@ describe('ThemeContext & ThemeProvider', () => {
     });
 
     expect(observedTheme).toBe(THEMES.horus);
+    expect(StyleSheet.flatten(renderer.root.findByType(Image).props.style).tintColor).toBe(THEMES.horus.ink);
     expect(observedCtx.preferences).toEqual(DEFAULT_DESKTOP_PREFERENCES);
     expect(() => observedCtx.setThemeId('kanagawa')).not.toThrow();
     expect(() => observedCtx.setWallpaperMode('solid')).not.toThrow();
@@ -431,7 +433,7 @@ describe('ThemeContext & ThemeProvider', () => {
     function Probe() {
       observedTheme = useTheme();
       observedCtx = useDesktopPreferences();
-      return null;
+      return React.createElement(HarnessMark, {size: 24, toolchain: 'codex'});
     }
 
     let renderer!: ReactTestRenderer.ReactTestRenderer;
@@ -449,6 +451,7 @@ describe('ThemeContext & ThemeProvider', () => {
       observedCtx.setThemeId('matte-black');
     });
     expect(observedTheme).toBe(THEMES['matte-black']);
+    expect(StyleSheet.flatten(renderer.root.findByType(Image).props.style).tintColor).toBe(THEMES['matte-black'].ink);
     expect(observedCtx.preferences.themeId).toBe('matte-black');
     expect(setDesktopPreferences).toHaveBeenCalledWith({themeId: 'matte-black'});
 

@@ -265,6 +265,7 @@ class TerminalSessionService : Service() {
         Bundle().apply {
           putString(TerminalSessionServiceProtocol.KEY_EVENT_TYPE, TerminalSessionServiceProtocol.EVENT_EXIT)
           putString(TerminalSessionServiceProtocol.KEY_SESSION_ID, info.sessionId)
+          putLaunchDiagnostics(info)
           putString(TerminalSessionServiceProtocol.KEY_EXIT_REASON, info.reason)
           info.exitCode?.let { putInt(TerminalSessionServiceProtocol.KEY_EXIT_CODE, it) }
           info.signal?.let { putString(TerminalSessionServiceProtocol.KEY_EXIT_SIGNAL, it) }
@@ -806,7 +807,13 @@ class TerminalSessionService : Service() {
           ProvisionGate.Admission.STARTED -> Unit
         }
         if (!retainForWork()) {
-          finishProvision { id -> provisionError(id, "internal_error", ProvisioningResult("not_started")) }
+          finishProvision { id ->
+            provisionError(
+              id,
+              "internal_error",
+              ProvisioningResult("not_started", log = ProvisioningText.BACKGROUND_START_BLOCKED),
+            )
+          }
           return
         }
         syncWakeLock(true)
@@ -1055,6 +1062,7 @@ class TerminalSessionService : Service() {
       putLong(TerminalSessionServiceProtocol.KEY_LAST_EMITTED_SEQ, snapshot.lastEmittedSeq)
       putBoolean(TerminalSessionServiceProtocol.KEY_REPLAY_AVAILABLE, firstAvailable == replayAfterSeq + 1L)
       snapshot.exit?.let { exit ->
+        putLaunchDiagnostics(exit)
         exit.exitCode?.let { putInt(TerminalSessionServiceProtocol.KEY_EXIT_CODE, it) }
         exit.signal?.let { putString(TerminalSessionServiceProtocol.KEY_EXIT_SIGNAL, it) }
         putString(TerminalSessionServiceProtocol.KEY_EXIT_REASON, exit.reason)
@@ -1319,6 +1327,13 @@ class TerminalSessionService : Service() {
   private fun enqueueWorker(task: () -> Unit) {
     if (stopping) return
     runCatching { worker.execute(task) }
+  }
+
+  private fun Bundle.putLaunchDiagnostics(exit: TerminalSessionSupervisor.SessionExitInfo) {
+    exit.stage?.let { putString(TerminalSessionServiceProtocol.KEY_EXIT_STAGE, it) }
+    exit.agentVersion?.let { putString(TerminalSessionServiceProtocol.KEY_AGENT_VERSION, it) }
+    exit.distro?.let { putString(TerminalSessionServiceProtocol.KEY_EXIT_DISTRO, it) }
+    exit.commandExitCode?.let { putInt(TerminalSessionServiceProtocol.KEY_COMMAND_EXIT, it) }
   }
 
   private fun clearSessionTimings(sessionId: String) {

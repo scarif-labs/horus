@@ -1,6 +1,7 @@
 import React from 'react';
 import {Image, Platform, StatusBar, StyleSheet, Text, View} from 'react-native';
-import {WindowFrameContext, WindowFrameOffsetContext} from '../screen/ScreenShell';
+import {WindowFrameContext} from '../screen/ScreenShell';
+import {WindowFrameOffsetContext, WindowTitlebarActionContext, type WindowTitlebarAction} from '../terminal/terminalHostContext';
 import {BrandMark} from '../terminal/BrandMark';
 import {HARNESS_LOGO_SOURCES} from '../terminal/harnessLogos';
 import type {ThemeTokens} from '../terminal/palette';
@@ -9,20 +10,7 @@ import {InteractivePressable} from '../ui/InteractivePressable';
 import {MONO_FONT_FAMILY, UI_FONT_FAMILY} from '../ui/typography';
 import {useTheme} from './ThemeContext';
 
-/** One text button a window's content shows in the titlebar, left of minimize. */
-export type WindowTitlebarAction = Readonly<{
-  label: string;
-  accessibilityLabel: string;
-  onPress: () => void;
-  testID?: string;
-}>;
-
-/**
- * Lets the content of a framed window put a [WindowTitlebarAction] in the
- * titlebar (the terminal's FIND), instead of floating it over its own output.
- * Null outside a frame.
- */
-export const WindowTitlebarActionContext = React.createContext<((action: WindowTitlebarAction | undefined) => void) | null>(null);
+export {WindowTitlebarActionContext, type WindowTitlebarAction} from '../terminal/terminalHostContext';
 
 export type DesktopWindowFrameIcon =
   | 'claude'

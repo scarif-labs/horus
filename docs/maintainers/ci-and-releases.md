@@ -3,12 +3,12 @@
 ## Merge validation
 
 [CI](../../.github/workflows/ci.yml) runs for every PR targeting `main`, every
-push to `main`, and manual dispatch. There are no path filters. Superseded PR
+push to `main`, every `v*` tag push, and manual dispatch. There are no path filters. Superseded PR
 runs are cancelled; main builds finish independently. Forks need no secrets.
 
 | Required check name | What it proves |
 | --- | --- |
-| `Node validation` | Clean lockfile install, version/changelog agreement, TypeScript, ESLint, Jest including CLI tests, real Jest failure propagation, and three host native regressions |
+| `Node validation` | Clean lockfile install, version/changelog agreement, TypeScript, ESLint, terminal import boundaries, Jest including CLI tests, real Jest failure propagation, and three host native regressions |
 | `Android release validation` | JVM tests, source-built ARM64 PRoot/loader/PTY, R8 release compilation, and unsigned APK validation |
 
 Jest discovers `cli/__tests__/cli.test.js` through the root configuration. Do
@@ -47,6 +47,7 @@ npm ci --no-audit --no-fund
 node scripts/ci/check-version.js
 npm run typecheck
 npm run lint
+npm run scan:terminal-boundary
 npm run test:unit -- --ci --watchAll=false
 # Expected exit status 1 with HORUS_FORCE_TS_UNIT_FAILURE in the failed test:
 npm run test:unit:failure-probe
@@ -111,6 +112,33 @@ and sanitized results. Follow the isolation precautions in
 [ARM64 validation](../testing/android-arm64-validation.md) so debug tests do not
 overwrite a user's production app/data.
 
+Run the harness matrix from the repository root with the candidate sources,
+the pinned native submodules and the Android toolchain above. Select an
+authorized ARM64 target running each of API 27, 33 and 36. The command takes
+one explicit device serial and runs both distributions on that target.
+
+```sh
+node scripts/ci/harness-release.js run "$SERIAL"
+# After running on all three APIs
+node scripts/ci/harness-release.js verify
+```
+
+The runner builds and installs the isolated `com.scariflabs.horus.harnesscheck`
+test app, then runs the Alpine and Debian methods of `HarnessReleaseDeviceTest`.
+Allow time and storage for rootfs and agent downloads. Keep sanitized
+instrumentation logs with the acceptance record. Review and commit the six
+result files under `docs/verification/harness/<version>/` before creating the
+release tag. The tag workflow rejects missing, failed or stale results using
+a fingerprint of the build and test sources and pinned native submodules.
+Rebuild and rerun the matrix after changing those inputs.
+
+The matrix checks real package provisioning, guest identity and launch probes.
+It simulates partial-download state and an older receipt for the rollback
+test. The broader device checks below, including interactive workflows, remain
+part of release review. The GitHub gate applies to this repository's tag
+validation. F-Droid builds independently, so maintainers must verify acceptance
+before tagging or requesting a build there.
+
 Also accept the **release-mode** candidate on real ARM64 hardware using an
 isolated test device/profile: fresh onboarding/password/lock, upgrade from the
 prior supported release when an F-Droid-signed candidate is available, PRoot
@@ -163,9 +191,10 @@ release record. A PGP signature does not replace APK signer verification.
 ## Prioritized follow-up: F-Droid-aware release automation
 
 1. **P1: Design and review a manual-approval publication gate.** A future
-   `vX.Y.Z` tag workflow should verify that the tag points to an accepted main
-   commit, matches source version/code, has passing CI and recorded real-device
-   acceptance. Tags and publication remain manual until this is reviewed.
+   publication job should verify that the tag points to an accepted main
+   commit, matches source version/code, has passing CI and has recorded
+   release-mode device acceptance. The existing tag workflow checks the
+   harness matrix. Tags and publication remain manual.
 2. **P1: Retrieve, never re-sign.** Wait for the F-Droid build/index, retrieve
    the expected package/version/code, verify APK signature/certificate and
    trusted F-Droid index checksums, ABI and source mapping. Use bounded retries

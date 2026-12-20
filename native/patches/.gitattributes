@@ -1,0 +1,2 @@
+# Unified diff context prefixes are required by git apply.
+*.patch whitespace=-blank-at-eol,-space-before-tab

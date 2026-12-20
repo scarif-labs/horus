@@ -239,7 +239,7 @@ class ProotSessionLauncherTest {
       assertTrue(zshrc.readText().contains("PROMPT=$'%{\\e[0;34m%}%B┌─["))
       assertTrue(zshrc.readText().contains("export PATH=\"\$HOME/.local/bin:/usr/local/bin:"))
       assertTrue(zshrc.readText().contains("typeset -U path PATH"))
-      assertTrue(zshrc.readText().contains("command claude --messaging-socket-path"))
+      assertFalse(zshrc.readText().contains("--messaging-socket-path"))
       assertTrue(zshrc.readText().contains("umask 0002"))
       assertTrue(zshrc.readText().contains(ProotSessionLauncher.ZSH_EXIT_SCRIPT))
       // A stray ^S must not freeze the terminal.
@@ -575,6 +575,10 @@ class ProotSessionLauncherTest {
       File(hostProc, "stat").writeText("live stat\n")
       File(hostProc, "loadavg").writeText("0.01 0.02 0.03 1/2 3\n")
 
+      val existingMapping = File(rootfs, ProotSessionLauncher.GUEST_AGENT_HOMES_PATH.trimStart('/')).apply {
+        requireNotNull(parentFile).mkdirs()
+        writeText("codex=/home/harness_codex\n")
+      }
       val launch = launcher(base, hostProc).toolchainProvisionLaunchSpec(
         rootfs,
         home,
@@ -584,20 +588,18 @@ class ProotSessionLauncherTest {
       assertTrue(launch.argv.contains("-0"))
       assertFalse(launch.argv.contains("-i"))
       assertEquals(listOf("/bin/sh", "-c"), launch.argv.takeLast(3).dropLast(1))
-      assertTrue(launch.argv.last().contains("@openai/codex"))
-      assertTrue(launch.argv.last().contains("opencode-ai"))
-      assertTrue(launch.argv.last().contains("https://claude.ai/install.sh"))
-      assertTrue(launch.argv.last().contains("github-cli"))
-      assertTrue(launch.argv.last().contains("claude_failed"))
-      assertTrue(launch.argv.last().contains("head -n 1"))
-      assertTrue(launch.argv.last().contains("npm install --global --force"))
-      assertTrue(launch.argv.last().contains("--include=optional --no-package-lock --no-audit --no-fund --no-progress --loglevel=error @openai/codex"))
-      assertTrue(launch.argv.last().contains("--no-progress --loglevel=error opencode-ai"))
-      assertTrue(launch.argv.last().contains("stat -L -c '%s:%Y:%i:%d'"))
-      assertTrue(launch.argv.last().contains("curl --connect-timeout 15 --max-time 300 -fsSL"))
-      assertTrue(launch.argv.last().contains("[ -L \"${'$'}codex_launcher\" ]"))
-      assertTrue(launch.argv.last().contains("[ -L \"${'$'}opencode_launcher\" ]"))
-      assertTrue(launch.argv.last().contains("opencode_entry\" --version"))
+      val script = launch.argv.last()
+      assertTrue(script.contains("@openai/codex@${HarnessInstall.CODEX_VERSION}"))
+      assertTrue(script.contains("opencode_platform@${HarnessInstall.OPENCODE_VERSION}"))
+      assertTrue(script.contains("downloads.claude.ai/claude-code-releases/${HarnessInstall.CLAUDE_VERSION}"))
+      assertTrue(script.contains("github-cli"))
+      assertTrue(script.contains("npm install --global --force"))
+      assertTrue(script.contains("--omit=optional --ignore-scripts"))
+      assertTrue(script.contains("stat -L -c '%s:%Y:%i:%d'"))
+      assertTrue(script.contains("curl --connect-timeout 15 --max-time \"\$curl_remaining\""))
+      assertTrue(script.contains("--speed-limit 1024 --speed-time 30"))
+      assertTrue(File(rootfs, "usr/local/lib/horus/install-agent").canExecute())
+      assertEquals("codex=/home/harness_codex\n", existingMapping.readText())
       assertTrue(launch.argv.last().contains("provision-stage"))
       assertTrue(launch.environment.contains("HOME=/root"))
       assertTrue(launch.environment.contains("HORUS_TOOLCHAIN_TARGET=claude"))
@@ -789,7 +791,7 @@ class ProotSessionLauncherTest {
         ProotSessionLauncher.CLAUDE_AGENT_INSTRUCTIONS_BEGIN,
         ProotSessionLauncher.CLAUDE_AGENT_INSTRUCTIONS_END,
         "harness_claude",
-        "https://claude.ai/install.sh",
+        "downloads.claude.ai/claude-code-releases/${HarnessInstall.CLAUDE_VERSION}",
         ".config/opencode/AGENTS.md",
       ),
       HarnessCase(
@@ -990,18 +992,7 @@ class ProotSessionLauncherTest {
     }
     command("apt-get", aptBody)
     command("dpkg", dpkgBody)
-    if (ProcessBuilder("/bin/sh", "-c", "command -v flock").start().waitFor() != 0) {
-      val python = listOf("/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3").firstOrNull { File(it).canExecute() }
-      org.junit.Assume.assumeTrue("flock or python3 required for the package lock test", python != null)
-      File(bin, "flock").apply {
-        writeText(
-          "#!$python\nimport fcntl, sys\nargs = sys.argv[1:]\nflags = fcntl.LOCK_EX\n" +
-            "if args[0] == '-n':\n    flags |= fcntl.LOCK_NB\n    args = args[1:]\n" +
-            "try:\n    fcntl.flock(int(args[0]), flags)\nexcept OSError:\n    sys.exit(1)\n",
-        )
-        setExecutable(true)
-      }
-    }
+    ensureFixtureFlock(bin)
     val cache = File(base, "cache").apply { mkdirs() }
     return "PATH='${bin.path}':\$PATH\n" +
       ProotSessionLauncher.PACKAGE_MANAGER_SCRIPT
@@ -1014,6 +1005,21 @@ class ProotSessionLauncherTest {
         .replace("/usr/bin/dpkg", File(bin, "dpkg").absolutePath)
         .replace("/root/.cache/horus", cache.absolutePath) +
       "\nrun_logged() { run_log=\$1; shift; \"\$@\" >>\"\$run_log\" 2>&1; }\n"
+  }
+
+  private fun ensureFixtureFlock(bin: File) {
+    if (ProcessBuilder("/bin/sh", "-c", "command -v flock").start().waitFor() != 0) {
+      val python = listOf("/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3").firstOrNull { File(it).canExecute() }
+      org.junit.Assume.assumeTrue("flock or python3 required for the package lock test", python != null)
+      File(bin, "flock").apply {
+        writeText(
+          "#!$python\nimport fcntl, sys\nargs = sys.argv[1:]\nflags = fcntl.LOCK_EX\n" +
+            "if args[0] == '-n':\n    flags |= fcntl.LOCK_NB\n    args = args[1:]\n" +
+            "try:\n    fcntl.flock(int(args[0]), flags)\nexcept OSError:\n    sys.exit(1)\n",
+        )
+        setExecutable(true)
+      }
+    }
   }
 
   @Test
@@ -1264,9 +1270,10 @@ class ProotSessionLauncherTest {
       val helperStart = script.indexOf("system_packages() {")
       val lockStart = script.lastIndexOf("pkg_lock_file=/var/lib/horus/packages.lock", helperStart)
       assertTrue("shared lock must be inside the generated installer", lockStart > script.lastIndexOf("HORUS_INSTALLER", helperStart))
-      val helper = script.substring(lockStart, script.indexOf("install_claude() {"))
+      val helper = script.substring(lockStart, script.indexOf("prepare_agent_packages() {"))
         .replace("/var/lib/horus", File(base, "var/lib/horus").path)
       val bin = File(base, "bin").apply { mkdirs() }
+      ensureFixtureFlock(bin)
       // Success and distinct package failures must all release the lock and
       // retain the package status, including when the caller enables errexit.
       for (packageStatus in listOf(0, 23, 127)) {
@@ -1418,154 +1425,6 @@ class ProotSessionLauncherTest {
         "a user-home rg must not make the Alpine package set look ready",
         launcher.hasProvisionedToolchain(rootfs, home, TerminalRuntimeContract.TOOLCHAIN_TARGET_SHELL),
       )
-    } finally {
-      base.deleteRecursively()
-    }
-  }
-
-  @Test
-  fun reusesValidatedOpenCodeAndOnlyRepairsBrokenLauncherOnRepeatStarts() {
-    val base = Files.createTempDirectory("horus-opencode-fast-path").toFile()
-    try {
-      val rootfs = File(base, "rootfs").apply { mkdirs() }
-      File(rootfs, "etc").mkdirs()
-      val home = File(base, "home").apply { mkdirs() }
-      val hostProc = File(base, "proc").apply { mkdirs() }
-      File(hostProc, "stat").writeText("live stat\n")
-      File(hostProc, "loadavg").writeText("0.01 0.02 0.03 1/2 3\n")
-
-      val launch = launcher(base, hostProc).toolchainProvisionLaunchSpec(
-        rootfs,
-        home,
-        TerminalRuntimeContract.TOOLCHAIN_TARGET_OPENCODE,
-      )
-      val guestRoot = File(base, "guest-root").apply { mkdirs() }
-      val guestBin = File(guestRoot, ".local/bin").apply { mkdirs() }
-      val payloadDir = File(guestRoot, ".local/lib/node_modules/opencode-ai/bin").apply { mkdirs() }
-      val cacheDir = File(guestRoot, ".cache/horus").apply { mkdirs() }
-      val versionLog = File(base, "version.log")
-      val npmLog = File(base, "npm.log")
-      val packageLog = File(base, "package-manager.log")
-      val entry = File(payloadDir, "opencode")
-      val entryPath = entry.absolutePath
-      entry.writeText("#!/bin/sh\nif [ \"${'$'}1\" = --version ]; then printf 'version\\n' >> '${versionLog.absolutePath}'; fi\n")
-      entry.setExecutable(true)
-      fun command(name: String, body: String) {
-        File(guestBin, name).apply {
-          writeText("#!/bin/sh\n$body\n")
-          setExecutable(true)
-        }
-      }
-      command("zsh", "exit 0")
-      command("node", "exit 0")
-      // This fast-path fixture has a ready Node/npm toolchain on either host
-      // distribution. Never let a missing fixture invoke the host's apt/apk.
-      for (manager in listOf("apt-get", "apk")) {
-        command(manager, "printf '%s\\n' '$manager' >> '${packageLog.absolutePath}'; exit 93")
-      }
-      val systemPrefix = File(base, "usr/local")
-      File(systemPrefix, "bin/npm").apply {
-        parentFile!!.mkdirs()
-        writeText("#!/bin/sh\nexit 0\n")
-        setExecutable(true)
-      }
-      File(systemPrefix, "lib/node_modules/npm/package.json").apply {
-        parentFile!!.mkdirs()
-        writeText("{\"version\": \"${ProotSessionLauncher.UPSTREAM_NPM_VERSION}\"}\n")
-      }
-      command(
-        "npm",
-        "printf 'npm\\n' >> '${npmLog.absolutePath}'\n" +
-          "[ ! -e '${entryPath}' ] || exit 92\nmkdir -p '${payloadDir.absolutePath}'\n" +
-          "cat > '${entryPath}' <<'HORUS_TEST_ENTRY'\n#!/bin/sh\nif [ \"${'$'}1\" = --version ]; then printf 'version\\n' >> '${versionLog.absolutePath}'; fi\nHORUS_TEST_ENTRY\nchmod u+rx '${entryPath}'",
-      )
-      val launcher = File(guestBin, "opencode")
-      val expectedLauncher = "#!/bin/sh\nexec \"${'$'}HOME/.local/lib/node_modules/opencode-ai/bin/opencode\" \"${'$'}@\"\n"
-      launcher.writeText(expectedLauncher)
-      launcher.setExecutable(true)
-      Files.setLastModifiedTime(launcher.toPath(), FileTime.fromMillis(1_000_000_000_000L))
-      File(guestBin, "stat").apply {
-        writeText(
-          "#!/bin/sh\n" +
-            "[ \"${'$'}1\" = -L ] && [ \"${'$'}2\" = -c ] && [ \"${'$'}3\" = '%s:%Y:%i:%d' ] || exit 97\n" +
-            "printf '%s\\n' \"${'$'}HORUS_TEST_STAMP\"\n",
-        )
-        setExecutable(true)
-      }
-      File(cacheDir, "opencode.ready").writeText("ready:123:456:789:1\n")
-
-      val script = launch.argv.last().replace("/root", guestRoot.absolutePath)
-        .replace("/etc/apt", File(base, "etc/apt").absolutePath)
-        .replace("/etc/dpkg", File(base, "etc/dpkg").absolutePath)
-        .replace("/usr/local", systemPrefix.absolutePath)
-        // Exercise Debian/npm detection even when the test host uses apk/pacman.
-        .replace("/usr/bin/apt-get", File(guestBin, "apt-get").absolutePath)
-      fun runProvision(): String {
-        val output = File.createTempFile("provision-", ".log", base)
-        val process = ProcessBuilder("/bin/sh", "-c", script)
-          .redirectErrorStream(true)
-          .redirectOutput(output)
-          .apply {
-            environment()["HORUS_TOOLCHAIN_TARGET"] = "opencode"
-            environment()["HORUS_TEST_STAMP"] = "123:456:789:1"
-            environment()["HORUS_TEST_ENTRY"] = entryPath
-          }
-          .start()
-        if (!process.waitFor(10, TimeUnit.SECONDS)) {
-          process.destroyForcibly()
-          throw AssertionError("OpenCode provisioning exceeded the bounded host test timeout")
-        }
-        assertEquals(output.readText(), 0, process.exitValue())
-        assertFalse("fast-path provisioning must not invoke apt/apk", packageLog.exists())
-        return output.readText()
-      }
-
-      val firstOutput = runProvision()
-      assertTrue(firstOutput.contains("HORUS_INSTALL_TARGET=opencode"))
-      assertTrue(firstOutput.contains("HORUS_INSTALL_STAGE=ready"))
-      assertTrue(firstOutput.contains("HORUS_TOOLCHAIN_READY"))
-      for (internalName in listOf("HORUS_TOOLCHAIN_TARGET", "HORUS_BOOTSTRAP", "HORUS_SKIP_TOOLCHAIN_PROVISION", "HORUS_TEST_")) {
-        assertFalse(internalName, firstOutput.contains(internalName))
-      }
-      assertEquals("ready:123:456:789:1\n", File(cacheDir, "opencode.ready").readText())
-      assertEquals(0L, versionLog.length())
-      assertEquals(0L, npmLog.length())
-      assertEquals(expectedLauncher, launcher.readText())
-      assertEquals(1_000_000_000_000L, Files.getLastModifiedTime(launcher.toPath()).toMillis())
-
-      launcher.writeText("#!/bin/sh\nexit 1\n")
-      Files.setLastModifiedTime(launcher.toPath(), FileTime.fromMillis(1_000_000_000_000L))
-      val repairOutput = runProvision()
-      assertTrue(repairOutput.contains("HORUS_TOOLCHAIN_READY"))
-      assertEquals(expectedLauncher, launcher.readText())
-      assertEquals(0L, versionLog.length())
-      assertEquals(0L, npmLog.length())
-      assertTrue(Files.getLastModifiedTime(launcher.toPath()).toMillis() > 1_000_000_000_000L)
-
-      File(cacheDir, "opencode.ready").delete()
-      entry.delete()
-      val installOutput = runProvision()
-      assertTrue(installOutput.contains("HORUS_TOOLCHAIN_READY"))
-      assertEquals("npm\n", npmLog.readText())
-      assertEquals("version\n", versionLog.readText())
-      assertTrue(entry.isFile && entry.canExecute())
-      val config = File(guestRoot, ".config/opencode/user.json").apply {
-        parentFile!!.mkdirs(); writeText("preserve user config")
-      }
-      entry.writeText("#!/bin/sh\nexit 91\n")
-      File(cacheDir, "opencode.ready").writeText("ready:old-payload\n")
-      assertTrue(runProvision().contains("HORUS_TOOLCHAIN_READY"))
-      assertEquals("npm\nnpm\n", npmLog.readText())
-      assertEquals("version\nversion\n", versionLog.readText())
-      assertEquals("preserve user config", config.readText())
-
-      // A working payload without its marker is restamped offline, never removed.
-      File(cacheDir, "opencode.ready").delete()
-      command("npm", "printf 'npm\\n' >> '${npmLog.absolutePath}'\nexit 1")
-      assertTrue(runProvision().contains("HORUS_TOOLCHAIN_READY"))
-      assertEquals("npm\nnpm\n", npmLog.readText())
-      assertTrue(entry.isFile && entry.canExecute())
-      assertEquals("ready:123:456:789:1\n", File(cacheDir, "opencode.ready").readText())
     } finally {
       base.deleteRecursively()
     }
@@ -1724,7 +1583,7 @@ class ProotSessionLauncherTest {
       claudeBin.delete()
       claudeBin.writeText("#!/bin/sh\nexec \"\$HOME/.local/share/claude/versions/2.1.267/claude\" \"\$@\"\n")
       claudeBin.setExecutable(true)
-      assertTrue(
+      assertFalse(
         launcher(base, hostProc).hasProvisionedToolchain(
           rootfs,
           home,
@@ -2102,8 +1961,13 @@ class ProotSessionLauncherTest {
       assertFalse(harness.argv.contains("${File(hostDev, "pts").absolutePath}:/dev/pts"))
       assertFalse(sudo.exists())
       val installer = File(rootfs, ProotSessionLauncher.GUEST_AGENT_INSTALLER_PATH.trimStart('/'))
-      // A harness session never gets the agent commands; it is the agent.
-      assertFalse(installer.exists())
+      // Harness maintenance uses the helper directly. Only profile shells
+      // get new PATH stubs and mappings to other harness homes.
+      assertTrue(installer.isFile && installer.canExecute())
+      for (agent in listOf("claude", "codex", "opencode")) {
+        assertFalse(File(rootfs, "usr/local/bin/$agent").exists())
+      }
+      assertFalse(File(rootfs, ProotSessionLauncher.GUEST_AGENT_HOMES_PATH.trimStart('/')).exists())
 
       // The user's own terminal gets the agent commands before any app install.
       launcher.toolchainSessionLaunchSpec(
@@ -2204,9 +2068,9 @@ class ProotSessionLauncherTest {
         assertEquals(following, lines.subList(end + 1, end + 1 + following.size))
         val body = lines.subList(start + 1, end).joinToString("\n") + "\n"
         if (delimiter == "HORUS_INSTALLER") {
-          assertTrue("shared Codex functions must survive interpolation", body.contains(ProotSessionLauncher.CODEX_INSTALL_SCRIPT))
-          assertTrue(body.contains("install_codex() {"))
-          assertTrue(body.contains("exec \"\$launcher\" \"\$@\""))
+          assertTrue("shared agent functions must survive interpolation", body.contains(HarnessInstall.SCRIPT))
+          assertTrue(body.contains("stage_agent_install() {"))
+          assertTrue(body.contains("exec \"\$agent_launcher\" \"\$@\""))
         }
         // Execute only the rendered cat/chmod/mv fragment in a temporary directory.
         // Never run remote provisioning or the generated installers themselves.
@@ -2232,6 +2096,35 @@ class ProotSessionLauncherTest {
           assertEquals(output.readText(), 0, syntax.exitValue())
         }
       }
+    } finally {
+      base.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun toolchainProvisionScriptLogsUpstreamNpmAndPreservesInstallerExitCodes() {
+    val base = Files.createTempDirectory("horus-provision-script").toFile()
+    try {
+      val rootfs = File(base, "rootfs").apply { mkdirs() }
+      File(rootfs, "etc").mkdirs()
+      val home = File(base, "home").apply { mkdirs() }
+      val hostProc = File(base, "proc").apply { mkdirs() }
+      val spec = launcher(base, hostProc).toolchainProvisionLaunchSpec(
+        rootfsDir = rootfs,
+        guestHomeDir = home,
+        target = TerminalRuntimeContract.TOOLCHAIN_TARGET_CODEX,
+      )
+      val script = spec.argv.last()
+      assertTrue(script.contains("run_logged /root/.cache/horus/alpine-bootstrap.log install_upstream_npm"))
+      assertFalse(script.contains("install_upstream_npm >>/root/.cache/horus/alpine-bootstrap.log"))
+      assertTrue(script.contains("export npm_config_maxsockets=\"\${npm_config_maxsockets:-4}\""))
+      assertTrue(script.contains("export UV_THREADPOOL_SIZE=\"\${UV_THREADPOOL_SIZE:-2}\""))
+      assertTrue(script.contains("stage_agent_install && agent_probe"))
+      assertTrue(script.contains("exit \"\$status\""))
+      assertTrue(script.contains("error.cause.code"))
+      val syntax = ProcessBuilder("/bin/sh", "-n", "-c", script).redirectErrorStream(true).start()
+      assertTrue(syntax.waitFor(10, TimeUnit.SECONDS))
+      assertEquals(syntax.inputStream.bufferedReader().readText(), 0, syntax.exitValue())
     } finally {
       base.deleteRecursively()
     }

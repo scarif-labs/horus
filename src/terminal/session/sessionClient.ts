@@ -32,6 +32,8 @@ import {
   isWriteSessionInputResponse,
   isValidTerminalSessionId,
   isValidRequestId,
+  launchDiagnostics,
+  type LaunchDiagnostics,
   type TerminalSessionOperationErrorCode,
   type TrustedSessionOperation,
   type TrustedSessionAck,
@@ -62,7 +64,7 @@ export type TerminalSessionOutputChunk = Readonly<{
   bytes: Uint8Array;
 }>;
 
-export type TerminalSessionExitView = Readonly<{
+export type TerminalSessionExitView = LaunchDiagnostics & Readonly<{
   sessionId: string;
   reason: string;
   exitCode?: number;
@@ -275,6 +277,7 @@ export class TerminalSessionClient {
         firstAvailableSeq: response.firstAvailableSeq!,
         lastEmittedSeq: response.lastEmittedSeq!,
         replayAvailable: response.replayAvailable!,
+        ...launchDiagnostics(response),
         ...(response.exitCode !== undefined ? {exitCode: response.exitCode} : {}),
         ...(response.signal !== undefined ? {signal: response.signal} : {}),
         ...(response.exitReason !== undefined ? {exitReason: response.exitReason} : {}),
@@ -557,6 +560,7 @@ export class TerminalSessionClient {
         attached.handler.onExit({
           sessionId: event.sessionId,
           reason: event.reason,
+          ...launchDiagnostics(event),
           ...(event.exitCode !== undefined ? {exitCode: event.exitCode} : {}),
           ...(event.signal !== undefined ? {signal: event.signal} : {}),
         });

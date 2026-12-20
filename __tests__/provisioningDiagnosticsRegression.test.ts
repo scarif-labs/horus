@@ -60,7 +60,7 @@ test.each(['timed_out', 'cancelled', 'spawn_failed', 'not_started', 'incomplete'
 
 test.each([
   {outcome: 'succeeded'}, {outcome: 'private-value'}, {stage: '/private/home'},
-  {exitCode: -1}, {exitCode: 1.5}, {commandExitCode: 999}, {log: 'x'.repeat(4097)}, {log: 4},
+  {exitCode: -1}, {exitCode: 1.5}, {signal: 'private'}, {commandExitCode: 999}, {log: 'x'.repeat(4097)}, {log: 4},
   {status: 'success'}, {errorCode: 'arbitrary secret'}, {requestId: 'wrong'},
 ])('rejects malformed or contradictory native diagnostics: %p', async change => {
   const result = await provisionAlpineToolchain('diagnostic-1', 'shell', {

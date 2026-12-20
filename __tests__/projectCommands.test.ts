@@ -85,11 +85,11 @@ describe('harnessSessionTarget', () => {
   const directory = '/workspace/projects/demo';
   const preamble = String.raw`stty echo 2>/dev/null || true; if ! command -v zsh >/dev/null 2>&1; then printf '%s\n' 'zsh is not available yet; close and reopen this terminal to retry' >&2; exit 127; fi;`;
 
-  it('starts Claude with its messaging socket in an interactive login zsh', () => {
+  it('lets Claude manage its own messaging socket in an interactive login zsh', () => {
     expect(harnessSessionTarget({title: 'Claude Code', eyebrow: 'HARNESS', toolchain: 'claude'}, 'demo', directory)).toEqual({
       title: 'Claude Code',
       eyebrow: 'demo',
-      command: `${preamble} exec zsh -lic 'mkdir -p '\\''/workspace/projects/demo'\\'' && cd '\\''/workspace/projects/demo'\\'' && exec claude --messaging-socket-path "/tmp/claude-messaging-$(id -u)/$$.sock"'`,
+      command: `${preamble} exec zsh -lic 'mkdir -p '\\''/workspace/projects/demo'\\'' && cd '\\''/workspace/projects/demo'\\'' && exec command claude'`,
       toolchain: 'claude',
       returnTo: 'home',
     });

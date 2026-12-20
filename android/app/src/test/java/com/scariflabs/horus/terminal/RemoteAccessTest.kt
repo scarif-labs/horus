@@ -211,8 +211,45 @@ class RemoteAccessTest {
       assertTrue(binds.contains("${codexHome.canonicalPath}:/home/harness_codex"))
       assertEquals("codex=/home/harness_codex\n", File(rootfs, ProotSessionLauncher.GUEST_AGENT_HOMES_PATH.trimStart('/')).readText())
       assertTrue(script.contains(ProotSessionLauncher.GUEST_AGENT_HOMES_PATH))
-      assertTrue(script.contains("exec \"${'$'}app_home/.local/bin/${'$'}tool\""))
-      // Debian's zsh is pointed at the zshrc.d snippets (the Claude wrapper).
+      val fakeBin = File(base, "bin").apply { mkdirs() }
+      for ((name, output) in mapOf(
+        "od" to "7f454c460201000000000000000000000000b700",
+        "stat" to "1:2:3:4",
+      )) {
+        File(fakeBin, name).apply {
+          writeText("#!/bin/sh\nprintf '%s\\n' '$output'\n")
+          assertTrue(setExecutable(true))
+        }
+      }
+      val relative = ".local/lib/node_modules/@openai/codex/vendor/codex"
+      File(codexHome, relative).apply {
+        requireNotNull(parentFile).mkdirs()
+        writeText("#!/bin/sh\nprintf '<%s>\\n' \"\$HOME\" \"\$XDG_CONFIG_HOME\" \"\$NPM_CONFIG_PREFIX\" \"\$@\"\n")
+        assertTrue(setExecutable(true))
+      }
+      File(codexHome, ".local/bin/codex").apply {
+        requireNotNull(parentFile).mkdirs()
+        writeText("#!/bin/sh\n# horus-agent-v1 0.164.0 $relative 1:2:3:4\nexec \"\$HOME/$relative\" \"\$@\"\n")
+        assertTrue(setExecutable(true))
+      }
+      val mappedHomes = File(base, "agent-homes").apply { writeText("codex=${codexHome.path}\n") }
+      val installer = File(base, "install-agent").apply {
+        writeText(script.substringAfter("<<'HORUS_INSTALLER'\n").substringBefore("\nHORUS_INSTALLER")
+          .replace(ProotSessionLauncher.GUEST_AGENT_HOMES_PATH, mappedHomes.path))
+      }
+      val forwarded = ProcessBuilder("/bin/sh", installer.path, "codex", "--resume", "two words", "")
+        .redirectErrorStream(true)
+        .apply {
+          environment()["HOME"] = home.path
+          environment()["PATH"] = "${fakeBin.path}:${System.getenv("PATH")}"
+        }.start()
+      val forwardedOutput = forwarded.inputStream.bufferedReader().readText()
+      assertEquals(forwardedOutput, 0, forwarded.waitFor())
+      assertEquals(
+        listOf("<${codexHome.path}>", "<${codexHome.path}/.config>", "<${codexHome.path}/.local>", "<--resume>", "<two words>", "<>"),
+        forwardedOutput.lineSequence().filter { it.isNotBlank() }.toList(),
+      )
+      // Debian's zsh uses the zshrc.d snippets.
       assertTrue(script.contains("/etc/zsh/zshrc.d/*.zsh(N)"))
       assertThrows(IllegalArgumentException::class.java) {
         ProotSessionLauncher(runtime, File(base, "scratch"), hostProc, hostDev).remoteAccessLaunchSpec(

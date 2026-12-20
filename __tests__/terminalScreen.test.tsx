@@ -1,7 +1,9 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
-import {ActivityIndicator, Alert, AppState, type AppStateStatus, Image, Keyboard, KeyboardAvoidingView, Linking, StyleSheet, Text, TextInput, Vibration} from 'react-native';
+import {ActivityIndicator, Alert, AppState, type AppStateStatus, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, StatusBar, StyleSheet, Text, TextInput, Vibration} from 'react-native';
+import {DesktopWindowFrame} from '../src/desktop/DesktopWindowFrame';
 import {TerminalGrid} from '../src/terminal/TerminalGrid';
+import {WindowTitlebarActionContext} from '../src/terminal/terminalHostContext';
 import type {Spec} from '../src/native/NativeTerminalRuntime';
 import {TerminalSessionClient} from '../src/terminal/session/sessionClient';
 import {TerminalScreen as MeasuredTerminalScreen, type TerminalScreenProps} from '../src/terminal/TerminalScreen';
@@ -518,7 +520,7 @@ describe('TerminalScreen', () => {
     expect(openURL).toHaveBeenCalledTimes(1);
     const issueUrl = String(openURL.mock.calls[0][0]);
     expect(issueUrl.startsWith('https://github.com/scarif-labs/horus/issues/new?title=Codex%20quit%20unexpectedly&body=')).toBe(true);
-    expect(decodeURIComponent(issueUrl)).toContain('Error: failed to read start time');
+    expect(decodeURIComponent(issueUrl)).not.toContain('Error: failed to read start time');
 
     await ReactTestRenderer.act(async () => {
       renderer.root.findByProps({testID: 'terminal-app-back'}).props.onPress();
@@ -761,6 +763,31 @@ describe('TerminalScreen', () => {
     expect(has('terminal-install-failed')).toBe(true);
     expect(has('terminal-app-exited')).toBe(false);
     expect(renderer.root.findByProps({testID: 'terminal-install-failed-log'}).props.children).toContain('Could not resolve a download host.');
+    await ReactTestRenderer.act(async () => { renderer.unmount(); await flushAsync(); });
+  });
+
+  test('a detached download killed before handoff stays an install failure even without replay', async () => {
+    const runtime = fakeRuntime();
+    runtime.spec.subscribeSessionEvents = async request => ({
+      requestId: request.requestId, status: 'success', sessionId: request.sessionId,
+      eventName: 'terminalSessionEvents', sessionState: 'exited', firstAvailableSeq: 21, lastEmittedSeq: 20,
+      replayAvailable: false, signal: 'sigkill', stage: 'codex', distro: 'debian',
+      commandExitCode: 137, exitReason: 'process_exit',
+    });
+    const client = new TerminalSessionClient(runtime.spec, () => () => undefined);
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(
+        <TerminalScreen client={client} existingSessionId="s-1-1" runtime={runtime.spec} runtimeReady toolchain="codex" />,
+      );
+      await flushAsync();
+    });
+    expect(renderer.root.findAllByProps({testID: 'terminal-app-exited'})).toHaveLength(0);
+    const diagnostics = renderer.root.findByProps({testID: 'terminal-install-failed-log'}).props.children;
+    expect(diagnostics).toContain('Process signal: sigkill');
+    expect(diagnostics).toContain('Command exit: 137');
+    expect(diagnostics).toContain('Stage: codex');
+    expect(diagnostics).toContain('Distribution: debian');
     await ReactTestRenderer.act(async () => { renderer.unmount(); await flushAsync(); });
   });
 
@@ -1222,6 +1249,44 @@ describe('TerminalScreen', () => {
     ]);
     await ReactTestRenderer.act(async () => { renderer?.unmount(); });
     expect(runtime.listeners).toHaveLength(0);
+  });
+
+  test('a desktop frame provides its keyboard offset and renders a registered terminal action', async () => {
+    const runtime = fakeRuntime();
+    const client = new TerminalSessionClient(runtime.spec, () => () => undefined);
+    const activate = jest.fn();
+
+    function ActionProbe() {
+      const setAction = React.useContext(WindowTitlebarActionContext);
+      React.useEffect(() => {
+        setAction?.({label: 'FIND', accessibilityLabel: 'Find text', onPress: activate, testID: 'probe-action'});
+        return () => setAction?.(undefined);
+      }, [setAction]);
+      return null;
+    }
+
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(
+        <>
+          <DesktopWindowFrame title="Terminal" testID="terminal-frame">
+            <TerminalScreen embedded client={client} runtime={runtime.spec} runtimeReady />
+          </DesktopWindowFrame>
+          <DesktopWindowFrame title="Probe" testID="probe-frame">
+            <ActionProbe />
+          </DesktopWindowFrame>
+        </>,
+      );
+      await flushAsync();
+    });
+    const statusBarInset = Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0;
+    expect(renderer.root.findByType(KeyboardAvoidingView).props.keyboardVerticalOffset).toBe(statusBarInset + 45);
+    const titlebar = renderer.root.findByProps({testID: 'probe-frame'}).findByProps({testID: 'window-titlebar'});
+    await ReactTestRenderer.act(async () => {
+      titlebar.findByProps({testID: 'probe-action'}).props.onPress();
+    });
+    expect(activate).toHaveBeenCalledTimes(1);
+    await ReactTestRenderer.act(async () => { renderer.unmount(); await flushAsync(); });
   });
 
   test('offers keyboard hiding in the key strip and does not reopen it after layout changes', async () => {

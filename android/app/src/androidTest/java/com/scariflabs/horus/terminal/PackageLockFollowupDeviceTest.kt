@@ -81,7 +81,7 @@ class PackageLockFollowupDeviceTest {
       val helperStart = remoteScript.indexOf("system_packages() {")
       val sharedStart = remoteScript.lastIndexOf("pkg_lock_file=/var/lib/horus/packages.lock", helperStart)
       assertTrue("lazy installer does not embed the shared rootfs lock", sharedStart > remoteScript.lastIndexOf("HORUS_INSTALLER", helperStart))
-      val helper = remoteScript.substring(sharedStart, remoteScript.indexOf("install_claude() {"))
+      val helper = remoteScript.substring(sharedStart, remoteScript.indexOf("prepare_agent_packages() {"))
       val evidence = File(context.filesDir, "validation111-evidence").apply { mkdirs() }
       fun start(script: String, name: String): Process = ProcessBuilder(spec.argv.dropLast(1) + script).apply {
         environment().clear()

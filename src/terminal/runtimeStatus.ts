@@ -374,7 +374,7 @@ export async function provisionAlpineToolchain(
   if (response === null || typeof response !== 'object' || response.requestId !== requestId || (response.status !== 'success' && response.status !== 'error')) {
     return operationError(requestId, 'invalid_response');
   }
-  const hasDiagnostics = ['outcome', 'stage', 'exitCode', 'commandExitCode', 'log'].some(key => response[key as keyof ProvisionToolchainResponse] !== undefined);
+  const hasDiagnostics = ['outcome', 'stage', 'exitCode', 'signal', 'commandExitCode', 'log'].some(key => response[key as keyof ProvisionToolchainResponse] !== undefined);
   const diagnostics = readProvisionDiagnostics(response);
   if (hasDiagnostics && (diagnostics === undefined || response.status !== 'error')) return operationError(requestId, 'invalid_response');
   if (response.status === 'error') {

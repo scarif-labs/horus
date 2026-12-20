@@ -3,45 +3,14 @@ import {ScrollView, StyleSheet, Text, View} from 'react-native';
 import type {TerminalToolchainTarget} from '../native/NativeTerminalRuntime';
 import {InteractivePressable as Pressable} from '../ui/InteractivePressable';
 import {UI_FONT_FAMILY} from '../ui/typography';
+import {appExitKind, exitDetail, safeAppExitStage, type AppExit, type AppExitKind} from './appExit';
 import {HarnessMark} from './harnessLogos';
 import {uiColors} from './palette';
+import {safeExitCode, safeExitSignal} from './provisioningDiagnostics';
 import {toolchainInstallLabel} from './toolchainLabels';
 
+export {appExitedCleanly, appExitKind, type AppExit} from './appExit';
 export const HORUS_ISSUES_URL = 'https://github.com/scarif-labs/horus/issues/new';
-
-export type AppExit = Readonly<{
-  exitCode?: number;
-  signal?: string;
-  /** The app's last screen, as plain text. */
-  output?: string;
-}>;
-
-/** Exit code 0 without a signal: the app closed itself, e.g. /exit. */
-export function appExitedCleanly(exit: AppExit): boolean {
-  return exit.signal === undefined && (exit.exitCode === undefined || exit.exitCode === 0);
-}
-
-function exitDetail(exit: AppExit): string | undefined {
-  if (exit.signal !== undefined) return `Stopped by ${exit.signal}`;
-  // Shells report a fatal signal N as exit code 128 + N (137 = SIGKILL).
-  if (exit.exitCode !== undefined && exit.exitCode > 128 && exit.exitCode <= 128 + 64) {
-    return `Exit code ${exit.exitCode} · killed (signal ${exit.exitCode - 128})`;
-  }
-  if (exit.exitCode !== undefined && exit.exitCode !== 0) return `Exit code ${exit.exitCode}`;
-  return undefined;
-}
-
-/** Mirrored by TerminalSessionContract: a CLI error alone is not crash evidence. */
-export function appExitKind(toolchain: TerminalToolchainTarget, exit: AppExit): 'closed' | 'command_failed' | 'interrupted' | 'unexpected' {
-  if (appExitedCleanly(exit)) return 'closed';
-  if (toolchain === 'github' && (exit.signal === 'sigint' || (exit.signal === undefined && exit.exitCode === 130))) return 'interrupted';
-  if (exit.signal !== undefined || exit.exitCode === undefined || exit.exitCode > 128) return 'unexpected';
-  const output = exit.output ?? '';
-  // Keep real Go/PRoot faults reportable; ENOSPC is an actionable storage error.
-  if (/panic:|fatal error:|unexpected escape sequence/i.test(output) ||
-    (/proot error:/i.test(output) && !/no space left on device/i.test(output))) return 'unexpected';
-  return toolchain === 'github' || toolchain === 'shell' ? 'command_failed' : 'unexpected';
-}
 
 export function commandExitAdvice(toolchain: TerminalToolchainTarget, exit: AppExit): string {
   const output = exit.output ?? '';
@@ -52,9 +21,67 @@ export function commandExitAdvice(toolchain: TerminalToolchainTarget, exit: AppE
   return 'Review the command output, correct the error, and open it again to retry.';
 }
 
-// GitHub rejects very long prefilled URLs; the end of the output is what
-// usually explains a crash.
-const MAX_ISSUE_OUTPUT_CHARS = 3000;
+const TRUST_ADVICE = 'Choose another folder from the desktop, or open Claude Code again and review its trust prompt. Approve access only for a folder you trust.';
+
+const EXIT_COPY: Record<AppExitKind, Readonly<{
+  title: string;
+  cause: string;
+  advice?: string;
+  report?: true;
+}>> = {
+  closed: {title: 'closed', cause: 'Clean close'},
+  command_failed: {title: 'command failed', cause: 'Command error'},
+  interrupted: {title: 'interrupted', cause: 'Interrupt', advice: 'Open it again when you are ready to continue.'},
+  authentication: {title: 'needs you to sign in again', cause: 'Authentication required'},
+  trust_declined: {title: 'requires a trusted folder', cause: 'Folder trust declined', advice: TRUST_ADVICE},
+  trust_prompt: {title: 'closed at the folder trust prompt', cause: 'Folder trust prompt visible', advice: TRUST_ADVICE, report: true},
+  configuration: {title: 'could not load its configuration', cause: 'Incompatible configuration'},
+  network: {
+    title: 'could not connect', cause: 'Network or service timeout',
+    advice: 'Check your connection and the service status, then retry.',
+  },
+  service: {
+    title: 'was denied access by the service', cause: 'Service HTTP 403',
+    advice: 'Check your provider’s supported regions and any proxy settings before retrying.',
+  },
+  killed: {title: 'was stopped', cause: 'SIGKILL', advice: 'Open it again to continue. Report repeated stops.', report: true},
+  possible_kill: {
+    title: 'stopped with exit code 137', cause: 'Possible SIGKILL', advice: 'Open it again to continue. Report repeated stops.', report: true,
+  },
+  signal: {title: 'was stopped', cause: 'Process signal', report: true},
+  fault: {title: 'encountered a runtime fault', cause: 'Runtime fault', report: true},
+  unexpected: {title: 'quit unexpectedly', cause: 'Unknown exit', report: true},
+  launch_failed: {title: 'could not start', cause: 'Launch failure', advice: 'Try a fresh launch. Report the issue if it fails again.', report: true},
+  claude_socket: {
+    title: 'could not restart its messaging session', cause: 'Claude messaging socket already in use',
+    advice: 'Start a new Claude Code session from Horus to get a fresh messaging socket.', report: true,
+  },
+  codex_package: {
+    title: 'could not start', cause: 'Codex ARM64 package missing',
+    advice: 'Open Codex again so Horus can check and repair its installation.', report: true,
+  },
+  codex_update: {
+    title: 'could not update', cause: 'Codex npm update package unavailable',
+    advice: 'Check the npm source in Horus Settings under Downloads, then reopen Codex.', report: true,
+  },
+};
+
+function configExitAdvice(toolchain: TerminalToolchainTarget): string {
+  return toolchain === 'codex'
+    ? 'Review the reported provider in your Codex config.toml. For the retired chat API, use wire_api = "responses" with a provider that supports Responses.'
+    : 'Review the reported setting in opencode.json or opencode.jsonc and check that it is supported by your installed OpenCode version.';
+}
+
+function authExitAdvice(toolchain: TerminalToolchainTarget): string {
+  if (toolchain === 'claude') return 'Open Claude Code again and run /login to sign in.';
+  if (toolchain === 'opencode') return 'In a terminal using the same OpenCode home, run opencode auth login for the affected provider. Then open OpenCode again.';
+  return 'In a terminal using the same Codex home, run codex logout, then codex login. Open Codex again after signing in.';
+}
+
+function safeVersion(value: string | undefined): string {
+  const match = value?.match(/^v?(\d{1,6}(?:\.\d{1,6}){0,3}(?:-(?:alpha|beta|rc|dev)\.?\d{0,6})?)$/i);
+  return match?.[1] ?? 'unknown';
+}
 
 /** A new-issue link prefilled with what Horus knows about the exit. */
 export function appExitIssueUrl(
@@ -63,24 +90,28 @@ export function appExitIssueUrl(
   environment: Readonly<{appVersion?: string; androidVersion: string}>,
 ): string {
   const label = toolchainInstallLabel(toolchain);
-  const output = exit.output === undefined ? undefined : exit.output.slice(-MAX_ISSUE_OUTPUT_CHARS);
+  const kind = appExitKind(toolchain, exit);
+  const copy = EXIT_COPY[kind];
+  const title = `${label} ${copy.title}`;
+  const distro = exit.distro === 'alpine' || exit.distro === 'debian' ? exit.distro : 'unknown';
+  const pressure = exit.memoryPressure === true && (kind === 'killed' || kind === 'possible_kill');
+  const commandExitCode = safeExitCode(exit.commandExitCode);
   const body = [
-    `${label} quit while running in Horus.`,
+    `- Horus: ${safeVersion(environment.appVersion)}`,
+    `- Android: ${safeVersion(environment.androidVersion)}`,
+    `- Linux distribution: ${distro}`,
+    `- Tool version: ${safeVersion(exit.agentVersion)}`,
+    `- Phase: ${safeAppExitStage(exit.stage) ?? 'unknown'}`,
+    `- Exit cause: ${copy.cause}`,
+    `- Exit code: ${safeExitCode(exit.exitCode) ?? 'unavailable'}`,
+    `- Signal: ${safeExitSignal(exit.signal)?.toUpperCase() ?? 'unavailable'}`,
+    ...(commandExitCode === undefined ? [] : [`- Provisioning command exit code: ${commandExitCode}`]),
+    ...(pressure ? ['- Memory pressure: evidence recorded'] : []),
     '',
-    `- Horus: ${environment.appVersion ?? 'unknown'}`,
-    `- Android: ${environment.androidVersion}`,
-    `- ${exitDetail(exit) ?? 'Exit code 0'}`,
-    '',
-    'Last screen (check it for anything private before posting):',
-    '',
-    '```',
-    output ?? '(empty)',
-    '```',
-    '',
-    'What were you doing when it quit?',
+    'What were you doing when the session ended? You can add relevant lines from the last screen after removing private information.',
     '',
   ].join('\n');
-  const query = `title=${encodeURIComponent(`${label} quit unexpectedly`)}&body=${encodeURIComponent(body)}`;
+  const query = `title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
   return `${HORUS_ISSUES_URL}?${query}`;
 }
 
@@ -97,53 +128,65 @@ type AppExitedOverlayProps = Readonly<{
 export function AppExitedOverlay({exit, toolchain, oomSummary, onRestart, onReport, onBack}: AppExitedOverlayProps): React.JSX.Element {
   const label = toolchainInstallLabel(toolchain);
   const kind = appExitKind(toolchain, exit);
-  const detail = exitDetail(exit);
-  const trimmedOomSummary = oomSummary !== undefined && oomSummary.trim().length > 0 ? oomSummary.trim() : undefined;
+  const copy = EXIT_COPY[kind];
+  const detail = exitDetail(exit, kind);
+  let advice = copy.advice;
+  if (kind === 'command_failed') advice = commandExitAdvice(toolchain, exit);
+  if (kind === 'configuration') advice = configExitAdvice(toolchain);
+  if (kind === 'authentication') advice = authExitAdvice(toolchain);
+  const trimmedOomSummary = kind === 'killed' || kind === 'possible_kill' ? oomSummary?.trim() : undefined;
+  const restartLabel = kind === 'claude_socket' ? 'START NEW CLAUDE CODE SESSION'
+    : kind === 'network' ? 'RETRY'
+    : `OPEN ${label.toUpperCase()} AGAIN`;
   return (
     <View style={styles.overlay} testID="terminal-app-exited">
-      <View style={styles.content}>
-        <HarnessMark size={48} toolchain={toolchain} />
-        <Text style={styles.title}>{kind === 'closed' ? `${label} closed` : kind === 'command_failed' ? `${label} command failed` : kind === 'interrupted' ? `${label} interrupted` : `${label} quit unexpectedly`}</Text>
-        {detail === undefined ? null : <Text style={styles.detail} testID="terminal-app-exited-detail">{detail}</Text>}
-        {trimmedOomSummary === undefined ? null : (
-          <View style={styles.oomBox} testID="terminal-app-exited-oom-box">
-            <Text style={styles.oomLabel}>LOW MEMORY EXIT</Text>
-            <Text style={styles.oomText} testID="terminal-app-exited-oom">{trimmedOomSummary}</Text>
-          </View>
-        )}
-        {kind === 'command_failed' || kind === 'interrupted' ? <Text style={styles.advice} testID="terminal-app-exited-advice">{commandExitAdvice(toolchain, exit)}</Text> : null}
-        {exit.output === undefined ? null : (
-          <View style={styles.outputBox}>
-            <Text style={styles.outputLabel}>LAST SCREEN</Text>
-            <ScrollView
-              ref={scroll => { scroll?.scrollToEnd({animated: false}); }}
-              style={styles.outputScroll}>
-              <Text selectable style={styles.output} testID="terminal-app-exited-output">{exit.output}</Text>
-            </ScrollView>
-          </View>
-        )}
-        <Pressable accessibilityRole="button" onPress={onRestart} style={styles.primary} testID="terminal-app-restart">
-          <Text style={styles.primaryText}>OPEN {label.toUpperCase()} AGAIN</Text>
-        </Pressable>
-        <View style={styles.secondaryRow}>
-          {kind !== 'unexpected' ? null : (
-            <Pressable accessibilityLabel="Report an issue on GitHub" accessibilityRole="link" onPress={onReport} style={styles.secondary} testID="terminal-app-report">
-              <Text style={styles.secondaryText}>REPORT ISSUE ↗</Text>
-            </Pressable>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <View style={styles.content}>
+          <HarnessMark size={48} toolchain={toolchain} />
+          <Text style={styles.title}>{`${label} ${copy.title}`}</Text>
+          {detail === undefined ? null : <Text style={styles.detail} testID="terminal-app-exited-detail">{detail}</Text>}
+          {!trimmedOomSummary ? null : (
+            <View style={styles.oomBox} testID="terminal-app-exited-oom-box">
+              <Text style={styles.oomLabel}>MEMORY PRESSURE</Text>
+              <Text style={styles.oomText} testID="terminal-app-exited-oom">{trimmedOomSummary}</Text>
+            </View>
           )}
-          {onBack === undefined ? null : (
-            <Pressable accessibilityRole="button" onPress={onBack} style={styles.secondary} testID="terminal-app-back">
-              <Text style={styles.secondaryText}>BACK</Text>
-            </Pressable>
+          {advice === undefined ? null : <Text style={styles.advice} testID="terminal-app-exited-advice">{advice}</Text>}
+          {exit.output === undefined ? null : (
+            <View style={styles.outputBox}>
+              <Text style={styles.outputLabel}>LAST SCREEN</Text>
+              <ScrollView
+                nestedScrollEnabled
+                ref={scroll => { scroll?.scrollToEnd({animated: false}); }}
+                style={styles.outputScroll}>
+                <Text selectable style={styles.output} testID="terminal-app-exited-output">{exit.output}</Text>
+              </ScrollView>
+            </View>
           )}
+          <Pressable accessibilityRole="button" onPress={onRestart} style={styles.primary} testID="terminal-app-restart">
+            <Text style={styles.primaryText}>{restartLabel}</Text>
+          </Pressable>
+          <View style={styles.secondaryRow}>
+            {copy.report !== true ? null : (
+              <Pressable accessibilityLabel="Report an issue on GitHub" accessibilityRole="link" onPress={onReport} style={styles.secondary} testID="terminal-app-report">
+                <Text style={styles.secondaryText}>REPORT ISSUE ↗</Text>
+              </Pressable>
+            )}
+            {onBack === undefined ? null : (
+              <Pressable accessibilityRole="button" onPress={onBack} style={styles.secondary} testID="terminal-app-back">
+                <Text style={styles.secondaryText}>BACK</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
-      </View>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {backgroundColor: uiColors.background, bottom: 0, justifyContent: 'center', left: 0, paddingHorizontal: 24, position: 'absolute', right: 0, top: 0, zIndex: 9, elevation: 9},
+  overlay: {backgroundColor: uiColors.background, bottom: 0, left: 0, position: 'absolute', right: 0, top: 0, zIndex: 9, elevation: 9},
+  scroll: {flexGrow: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 24},
   content: {alignItems: 'center', alignSelf: 'center', maxWidth: 420, width: '100%'},
   title: {color: uiColors.ink, fontFamily: UI_FONT_FAMILY, fontSize: 18, fontWeight: '800', marginTop: 16, textAlign: 'center'},
   detail: {color: uiColors.danger, fontFamily: UI_FONT_FAMILY, fontSize: 11, marginTop: 6},

@@ -1,0 +1,309 @@
+Issue,URL,Filed UTC,State on 2026-12-20,Report type,Component,Horus,Android API,Reported status,Finding
+6,https://github.com/scarif-labs/horus/issues/6,2026-10-10,closed,Agent exit,Codex,1.0.3,29,Exit code 1,Codex ARM64 package missing
+18,https://github.com/scarif-labs/horus/issues/18,2026-10-13,closed,Agent exit,Codex,1.0.3,36,Exit code 1,Codex ARM64 package missing
+19,https://github.com/scarif-labs/horus/issues/19,2026-10-13,closed,Agent exit,Codex,1.0.3,35,Exit code 1,Codex ARM64 package missing
+20,https://github.com/scarif-labs/horus/issues/20,2026-10-13,closed,Agent exit,Claude Code,1.0.4,34,Exit code 1,Claude socket bind EINVAL
+27,https://github.com/scarif-labs/horus/issues/27,2026-10-15,closed,Agent exit,Codex,1.0.4,36,Exit code 1,Codex ARM64 package missing
+28,https://github.com/scarif-labs/horus/issues/28,2026-10-15,closed,Agent exit,Claude Code,1.0.4,34,Exit code 1,Claude socket bind EINVAL
+32,https://github.com/scarif-labs/horus/issues/32,2026-10-16,closed,Agent exit,Codex,1.0.4,29,Exit code 1,Codex ARM64 package missing
+33,https://github.com/scarif-labs/horus/issues/33,2026-10-16,closed,Agent exit,Codex,1.0.4,34,Exit code 1,Codex ARM64 package missing
+35,https://github.com/scarif-labs/horus/issues/35,2026-10-17,closed,Agent exit,Codex,1.0.3,29,Exit code 1,Codex ARM64 package missing
+37,https://github.com/scarif-labs/horus/issues/37,2026-10-17,closed,Agent exit,Codex,1.0.4,36,Exit code 1,Codex ARM64 package missing
+72,https://github.com/scarif-labs/horus/issues/72,2026-10-19,closed,Agent exit,Codex,1.0.4,36,Exit code 1,Codex ARM64 package missing
+73,https://github.com/scarif-labs/horus/issues/73,2026-10-19,closed,Agent exit,Claude Code,1.0.4,36,Exit code 1,Trust prompt visible at exit (inferred)
+75,https://github.com/scarif-labs/horus/issues/75,2026-10-20,closed,Agent exit,Claude Code,1.0.4,29,Exit code 1,Trust prompt visible at exit (inferred)
+76,https://github.com/scarif-labs/horus/issues/76,2026-10-20,closed,Agent exit,Codex,1.0.4,36,Exit code 127,Shell returned last command status
+80,https://github.com/scarif-labs/horus/issues/80,2026-10-22,closed,Agent exit,Codex,1.0.4,36,Exit code 1,Codex ARM64 package missing
+82,https://github.com/scarif-labs/horus/issues/82,2026-10-23,closed,Agent exit,Codex,1.0.4,30,Exit code 1,Codex ARM64 package missing
+85,https://github.com/scarif-labs/horus/issues/85,2026-10-23,closed,Agent exit,OpenCode,1.1.0,30,Exit code 137,SIGKILL or 137 during session
+121,https://github.com/scarif-labs/horus/issues/121,2026-10-25,closed,Agent exit,OpenCode,1.1.0,35,Exit code 1,Incompatible configuration
+142,https://github.com/scarif-labs/horus/issues/142,2026-10-28,closed,Agent exit,Claude Code,1.1.1,30,Exit code 1,Trust prompt visible at exit (inferred)
+143,https://github.com/scarif-labs/horus/issues/143,2026-10-28,closed,Agent exit,Codex,1.0.4,37,Exit code 1,Codex ARM64 package missing
+144,https://github.com/scarif-labs/horus/issues/144,2026-10-28,closed,Agent exit,Codex,1.0.4,36,Exit code 1,Codex ARM64 package missing
+148,https://github.com/scarif-labs/horus/issues/148,2026-10-29,closed,Agent exit,Codex,1.0.4,36,Exit code 1,Codex ARM64 package missing
+158,https://github.com/scarif-labs/horus/issues/158,2026-10-31,closed,Agent exit,Codex,1.0.3,31,Exit code 1,Codex ARM64 package missing
+178,https://github.com/scarif-labs/horus/issues/178,2026-11-02,closed,Agent exit,Claude Code,1.1.1,33,Exit code 1,Trust prompt visible at exit (inferred)
+222,https://github.com/scarif-labs/horus/issues/222,2026-11-09,closed,Agent exit,Codex,1.2.0,27,Exit code 127,Debian user switch failed on API 27
+223,https://github.com/scarif-labs/horus/issues/223,2026-11-09,closed,Agent exit,OpenCode,1.2.0,27,Exit code 127,Debian user switch failed on API 27
+226,https://github.com/scarif-labs/horus/issues/226,2026-11-10,closed,Agent exit,Claude Code,1.2.0,31,Exit code 1,Trust prompt visible at exit (inferred)
+230,https://github.com/scarif-labs/horus/issues/230,2026-11-10,closed,Agent exit,Claude Code,1.1.1,34,Exit code 1,Trust prompt visible at exit (inferred)
+257,https://github.com/scarif-labs/horus/issues/257,2026-11-12,closed,Agent exit,Claude Code,1.2.1,37,Exit code 1,Trust prompt visible at exit (inferred)
+266,https://github.com/scarif-labs/horus/issues/266,2026-11-14,closed,Agent exit,Codex,1.2.1,33,Exit code 1,Revoked refresh token
+277,https://github.com/scarif-labs/horus/issues/277,2026-11-16,closed,Agent exit,Codex,1.2.0,27,Exit code 1,Revoked refresh token
+278,https://github.com/scarif-labs/horus/issues/278,2026-11-16,closed,Agent exit,Codex,1.2.0,27,Exit code 1,Revoked refresh token
+285,https://github.com/scarif-labs/horus/issues/285,2026-11-18,closed,Agent exit,Claude Code,1.2.1,35,Stopped by sigkill,SIGKILL or 137 during session
+310,https://github.com/scarif-labs/horus/issues/310,2026-11-23,closed,Agent exit,OpenCode,1.2.2,36,Exit code 137,SIGKILL or 137 during session
+312,https://github.com/scarif-labs/horus/issues/312,2026-11-23,closed,Agent exit,OpenCode,1.2.2,30,Exit code 130,Ctrl-C and signal 2
+324,https://github.com/scarif-labs/horus/issues/324,2026-11-25,closed,Agent exit,Codex,1.2.1,36,Stopped by sigkill,SIGKILL during download
+332,https://github.com/scarif-labs/horus/issues/332,2026-11-25,closed,Agent exit,Codex,1.2.2,36,Exit code 137,SIGKILL or 137 during session
+334,https://github.com/scarif-labs/horus/issues/334,2026-11-25,closed,Agent exit,Codex,1.2.2,36,Exit code 137,SIGKILL or 137 during session
+343,https://github.com/scarif-labs/horus/issues/343,2026-11-28,open,Agent exit,Claude Code,1.2.2,36,Exit code 1,Live Claude socket after self-restart
+347,https://github.com/scarif-labs/horus/issues/347,2026-11-29,closed,Agent exit,Codex,1.0.3,34,Exit code 1,Self-update used wrong npm registry
+348,https://github.com/scarif-labs/horus/issues/348,2026-11-29,closed,Agent exit,Codex,1.0.3,34,Exit code 1,Self-update used wrong npm registry
+353,https://github.com/scarif-labs/horus/issues/353,2026-12-02,open,Agent exit,Claude Code,1.2.2,33,Exit code 1,Folder explicitly untrusted
+355,https://github.com/scarif-labs/horus/issues/355,2026-12-02,closed,Agent exit,Claude Code,1.2.2,27,Exit code 127,Debian user switch failed on API 27
+356,https://github.com/scarif-labs/horus/issues/356,2026-12-02,open,Agent exit,Codex,1.1.1,31,Exit code 1,Revoked refresh token
+360,https://github.com/scarif-labs/horus/issues/360,2026-12-03,open,Agent exit,Codex,1.2.2,31,Exit code 1,Workspace discovery timeout
+368,https://github.com/scarif-labs/horus/issues/368,2026-12-05,open,Agent exit,Claude Code,1.2.2,36,Exit code 1,Service returned HTTP 403
+374,https://github.com/scarif-labs/horus/issues/374,2026-12-06,open,Agent exit,Claude Code,1.2.2,37,Exit code 1,Folder explicitly untrusted
+378,https://github.com/scarif-labs/horus/issues/378,2026-12-09,open,Agent exit,Codex,1.2.1,33,Exit code 1,Workspace discovery timeout
+380,https://github.com/scarif-labs/horus/issues/380,2026-12-10,open,Agent exit,Codex,1.2.2,36,Exit code 1,Incompatible configuration
+382,https://github.com/scarif-labs/horus/issues/382,2026-12-12,open,Agent exit,Claude Code,1.2.1,33,Exit code 1,DNS lookup failed
+384,https://github.com/scarif-labs/horus/issues/384,2026-12-13,open,Agent exit,OpenCode,1.2.2,29,Exit code 1,Incompatible configuration
+388,https://github.com/scarif-labs/horus/issues/388,2026-12-16,open,Agent exit,Codex,1.2.2,31,Exit code 1,Revoked refresh token
+390,https://github.com/scarif-labs/horus/issues/390,2026-12-16,open,Agent exit,Codex,1.0.4,29,Exit code 1,Codex ARM64 package missing
+392,https://github.com/scarif-labs/horus/issues/392,2026-12-16,open,Agent exit,Claude Code,1.2.2,29,Exit code 1,Folder explicitly untrusted
+393,https://github.com/scarif-labs/horus/issues/393,2026-12-17,open,Agent exit,Claude Code,1.2.2,35,Exit code 1,Folder explicitly untrusted
+81,https://github.com/scarif-labs/horus/issues/81,2026-10-23,closed,Agent install,OpenCode,1.1.0,36,-,Package lock or busy database
+87,https://github.com/scarif-labs/horus/issues/87,2026-10-23,closed,Agent install,OpenCode,1.1.0,35,-,Package lock or busy database
+88,https://github.com/scarif-labs/horus/issues/88,2026-10-23,closed,Agent install,Claude Code,1.1.0,35,-,Markup in installer output
+90,https://github.com/scarif-labs/horus/issues/90,2026-10-23,closed,Agent install,Codex,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+92,https://github.com/scarif-labs/horus/issues/92,2026-10-23,closed,Agent install,OpenCode,1.1.0,36,-,Interrupted dpkg transaction
+95,https://github.com/scarif-labs/horus/issues/95,2026-10-24,closed,Agent install,Codex,1.1.0,33,-,Signal 11 during setup
+96,https://github.com/scarif-labs/horus/issues/96,2026-10-24,closed,Agent install,Codex,1.1.0,33,-,Signal 11 during setup
+98,https://github.com/scarif-labs/horus/issues/98,2026-10-24,closed,Agent install,OpenCode,1.1.0,36,-,Interrupted dpkg transaction
+101,https://github.com/scarif-labs/horus/issues/101,2026-10-24,closed,Agent install,Claude Code,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+106,https://github.com/scarif-labs/horus/issues/106,2026-10-24,closed,Agent install,Claude Code,1.1.0,31,-,Package lock or busy database
+107,https://github.com/scarif-labs/horus/issues/107,2026-10-24,closed,Agent install,Claude Code,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+108,https://github.com/scarif-labs/horus/issues/108,2026-10-24,closed,Agent install,Claude Code,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+109,https://github.com/scarif-labs/horus/issues/109,2026-10-24,closed,Agent install,OpenCode,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+110,https://github.com/scarif-labs/horus/issues/110,2026-10-24,closed,Agent install,Claude Code,1.1.0,35,-,Markup in installer output
+115,https://github.com/scarif-labs/horus/issues/115,2026-10-25,closed,Agent install,Claude Code,1.1.0,30,-,Signal 11 during setup
+116,https://github.com/scarif-labs/horus/issues/116,2026-10-25,closed,Agent install,OpenCode,1.1.0,36,-,Interrupted dpkg transaction
+120,https://github.com/scarif-labs/horus/issues/120,2026-10-25,closed,Agent install,Claude Code,1.1.0,36,-,Network or download failure
+122,https://github.com/scarif-labs/horus/issues/122,2026-10-26,closed,Agent install,Codex,1.1.0,36,-,Interrupted dpkg transaction
+123,https://github.com/scarif-labs/horus/issues/123,2026-10-26,closed,Agent install,Claude Code,1.1.0,36,-,Interrupted dpkg transaction
+124,https://github.com/scarif-labs/horus/issues/124,2026-10-26,closed,Agent install,Claude Code,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+133,https://github.com/scarif-labs/horus/issues/133,2026-10-27,closed,Agent install,Claude Code,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+136,https://github.com/scarif-labs/horus/issues/136,2026-10-27,closed,Agent install,Codex,1.1.1,36,-,Package setup failure
+137,https://github.com/scarif-labs/horus/issues/137,2026-10-28,closed,Agent install,Codex,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+139,https://github.com/scarif-labs/horus/issues/139,2026-10-28,closed,Agent install,Claude Code,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+150,https://github.com/scarif-labs/horus/issues/150,2026-10-29,closed,Agent install,OpenCode,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+154,https://github.com/scarif-labs/horus/issues/154,2026-10-30,closed,Agent install,Codex,1.1.1,31,-,Package setup failure
+155,https://github.com/scarif-labs/horus/issues/155,2026-10-30,closed,Agent install,Claude Code,1.1.1,36,-,Killed or exit 137 during setup
+156,https://github.com/scarif-labs/horus/issues/156,2026-10-30,closed,Agent install,Codex,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+157,https://github.com/scarif-labs/horus/issues/157,2026-10-31,closed,Agent install,Claude Code,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+160,https://github.com/scarif-labs/horus/issues/160,2026-10-31,closed,Agent install,OpenCode,1.1.0,36,-,Interrupted dpkg transaction
+161,https://github.com/scarif-labs/horus/issues/161,2026-10-31,closed,Agent install,Codex,1.1.0,36,-,Interrupted dpkg transaction
+170,https://github.com/scarif-labs/horus/issues/170,2026-11-01,closed,Agent install,OpenCode,1.1.0,35,-,Interrupted dpkg transaction
+173,https://github.com/scarif-labs/horus/issues/173,2026-11-01,closed,Agent install,Codex,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+174,https://github.com/scarif-labs/horus/issues/174,2026-11-01,closed,Agent install,OpenCode,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+179,https://github.com/scarif-labs/horus/issues/179,2026-11-02,closed,Agent install,OpenCode,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+180,https://github.com/scarif-labs/horus/issues/180,2026-11-02,closed,Agent install,Claude Code,1.1.0,35,-,Network or download failure
+181,https://github.com/scarif-labs/horus/issues/181,2026-11-02,closed,Agent install,Claude Code,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+186,https://github.com/scarif-labs/horus/issues/186,2026-11-02,closed,Agent install,Claude Code,1.1.0,36,-,Package lock or busy database
+188,https://github.com/scarif-labs/horus/issues/188,2026-11-02,closed,Agent install,Claude Code,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+195,https://github.com/scarif-labs/horus/issues/195,2026-11-05,closed,Agent install,Claude Code,1.1.0,36,-,Markup in installer output
+196,https://github.com/scarif-labs/horus/issues/196,2026-11-05,closed,Agent install,Claude Code,1.1.0,36,-,Markup in installer output
+197,https://github.com/scarif-labs/horus/issues/197,2026-11-05,closed,Agent install,OpenCode,1.1.1,33,-,Signal 11 during setup
+198,https://github.com/scarif-labs/horus/issues/198,2026-11-06,closed,Agent install,Claude Code,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+200,https://github.com/scarif-labs/horus/issues/200,2026-11-06,closed,Agent install,OpenCode,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+201,https://github.com/scarif-labs/horus/issues/201,2026-11-06,closed,Agent install,Claude Code,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+204,https://github.com/scarif-labs/horus/issues/204,2026-11-07,closed,Agent install,Codex,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+206,https://github.com/scarif-labs/horus/issues/206,2026-11-07,closed,Agent install,OpenCode,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+208,https://github.com/scarif-labs/horus/issues/208,2026-11-07,closed,Agent install,OpenCode,1.2.0,31,unavailable,Empty setup diagnostics
+209,https://github.com/scarif-labs/horus/issues/209,2026-11-07,closed,Agent install,Codex,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+211,https://github.com/scarif-labs/horus/issues/211,2026-11-07,closed,Agent install,Claude Code,1.1.1,35,-,Download interrupted
+214,https://github.com/scarif-labs/horus/issues/214,2026-11-08,closed,Agent install,Codex,1.2.0,36,21,Package setup failure
+215,https://github.com/scarif-labs/horus/issues/215,2026-11-08,closed,Agent install,Claude Code,1.2.0,34,22 / command 1,Web page returned instead of installer
+219,https://github.com/scarif-labs/horus/issues/219,2026-11-08,closed,Agent install,Claude Code,1.2.0,36,22 / command 1,Web page returned instead of installer
+224,https://github.com/scarif-labs/horus/issues/224,2026-11-09,closed,Agent install,OpenCode,1.2.0,33,unavailable,Setup failed with limited diagnostics
+232,https://github.com/scarif-labs/horus/issues/232,2026-11-10,closed,Agent install,Codex,1.2.0,35,21 / command 9,Network or download failure
+240,https://github.com/scarif-labs/horus/issues/240,2026-11-10,closed,Agent install,Claude Code,1.2.0,36,22 / command 1,Setup failed with limited diagnostics
+242,https://github.com/scarif-labs/horus/issues/242,2026-11-11,closed,Agent install,OpenCode,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+243,https://github.com/scarif-labs/horus/issues/243,2026-11-11,closed,Agent install,Claude Code,1.1.1,31,-,Empty setup diagnostics
+245,https://github.com/scarif-labs/horus/issues/245,2026-11-11,closed,Agent install,Claude Code,1.2.0,30,unavailable,Empty setup diagnostics
+246,https://github.com/scarif-labs/horus/issues/246,2026-11-11,closed,Agent install,Claude Code,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+247,https://github.com/scarif-labs/horus/issues/247,2026-11-11,closed,Agent install,Claude Code,1.2.0,36,22 / command 1,Web page returned instead of installer
+256,https://github.com/scarif-labs/horus/issues/256,2026-11-12,closed,Agent install,Claude Code,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+261,https://github.com/scarif-labs/horus/issues/261,2026-11-13,closed,Agent install,OpenCode,1.2.0,35,24 / command 1,Setup failed with limited diagnostics
+262,https://github.com/scarif-labs/horus/issues/262,2026-11-13,closed,Agent install,Claude Code,1.1.1,31,-,Empty setup diagnostics
+263,https://github.com/scarif-labs/horus/issues/263,2026-11-13,closed,Agent install,Claude Code,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+268,https://github.com/scarif-labs/horus/issues/268,2026-11-15,closed,Agent install,OpenCode,1.2.1,37,24 / command 1,Setup failed with limited diagnostics
+271,https://github.com/scarif-labs/horus/issues/271,2026-11-15,closed,Agent install,OpenCode,1.2.1,35,21,Package setup failure
+272,https://github.com/scarif-labs/horus/issues/272,2026-11-15,closed,Agent install,Codex,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+273,https://github.com/scarif-labs/horus/issues/273,2026-11-15,closed,Agent install,Codex,1.2.1,35,21,Package setup failure
+280,https://github.com/scarif-labs/horus/issues/280,2026-11-16,closed,Agent install,Claude Code,1.2.1,36,22 / command 1,Setup failed with limited diagnostics
+284,https://github.com/scarif-labs/horus/issues/284,2026-11-17,closed,Agent install,Codex,1.2.1,27,1,Empty setup diagnostics
+299,https://github.com/scarif-labs/horus/issues/299,2026-11-20,closed,Agent install,Codex,1.2.2,37,1,Setup failed with limited diagnostics
+303,https://github.com/scarif-labs/horus/issues/303,2026-11-21,closed,Agent install,Claude Code,1.2.2,36,22 / command 1,Claude installer returned 1
+306,https://github.com/scarif-labs/horus/issues/306,2026-11-22,closed,Agent install,Claude Code,1.2.2,36,22 / command 1,Network or download failure
+309,https://github.com/scarif-labs/horus/issues/309,2026-11-23,closed,Agent install,Claude Code,1.2.2,35,22 / command 1,Web page returned instead of installer
+314,https://github.com/scarif-labs/horus/issues/314,2026-11-24,closed,Agent install,Claude Code,1.2.2,36,unavailable,Installer stage known but process status missing
+318,https://github.com/scarif-labs/horus/issues/318,2026-11-24,closed,Agent install,Codex,1.2.2,33,21 / command 1,Write failure
+319,https://github.com/scarif-labs/horus/issues/319,2026-11-24,closed,Agent install,Codex,1.2.2,35,23,Setup failed with limited diagnostics
+323,https://github.com/scarif-labs/horus/issues/323,2026-11-25,closed,Agent install,Codex,1.2.1,36,unavailable,Installer stage known but process status missing
+325,https://github.com/scarif-labs/horus/issues/325,2026-11-25,closed,Agent install,Claude Code,1.2.2,36,22 / command 1,Setup failed with limited diagnostics
+326,https://github.com/scarif-labs/horus/issues/326,2026-11-25,closed,Agent install,Claude Code,1.2.2,36,22 / command 137,Killed or exit 137 during setup
+333,https://github.com/scarif-labs/horus/issues/333,2026-11-25,closed,Agent install,Claude Code,1.2.2,36,unavailable,Installer stage known but process status missing
+335,https://github.com/scarif-labs/horus/issues/335,2026-11-26,closed,Agent install,OpenCode,1.2.2,36,21,Package setup failure
+336,https://github.com/scarif-labs/horus/issues/336,2026-11-26,closed,Agent install,Codex,1.2.2,36,21,Package setup failure
+338,https://github.com/scarif-labs/horus/issues/338,2026-11-27,open,Agent install,Claude Code,1.2.2,36,unavailable,Installer stage known but process status missing
+339,https://github.com/scarif-labs/horus/issues/339,2026-11-27,open,Agent install,Codex,1.2.1,35,21,Package setup failure
+340,https://github.com/scarif-labs/horus/issues/340,2026-11-27,open,Agent install,Codex,1.2.2,36,21,Setup failed with limited diagnostics
+342,https://github.com/scarif-labs/horus/issues/342,2026-11-28,open,Agent install,Claude Code,1.1.1,36,-,Write failure
+346,https://github.com/scarif-labs/horus/issues/346,2026-11-29,open,Agent install,Codex,1.2.0,31,unavailable,Empty setup diagnostics
+352,https://github.com/scarif-labs/horus/issues/352,2026-12-01,closed,Agent install,Claude Code,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+354,https://github.com/scarif-labs/horus/issues/354,2026-12-02,open,Agent install,OpenCode,1.2.2,37,21,Package setup failure
+361,https://github.com/scarif-labs/horus/issues/361,2026-12-03,open,Agent install,OpenCode,1.2.2,36,unavailable,Installer stage known but process status missing
+362,https://github.com/scarif-labs/horus/issues/362,2026-12-04,open,Agent install,Codex,1.2.2,37,23 / command 1,Setup failed with limited diagnostics
+363,https://github.com/scarif-labs/horus/issues/363,2026-12-04,open,Agent install,Claude Code,1.2.0,35,22 / command 1,Web page returned instead of installer
+367,https://github.com/scarif-labs/horus/issues/367,2026-12-04,open,Agent install,Claude Code,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+369,https://github.com/scarif-labs/horus/issues/369,2026-12-05,open,Agent install,Codex,1.2.2,34,unavailable,Installer stage known but process status missing
+370,https://github.com/scarif-labs/horus/issues/370,2026-12-05,open,Agent install,Claude Code,1.2.2,35,22 / command 1,Web page returned instead of installer
+375,https://github.com/scarif-labs/horus/issues/375,2026-12-06,open,Agent install,Claude Code,1.2.2,36,21 / command 100,Package setup failure
+379,https://github.com/scarif-labs/horus/issues/379,2026-12-09,open,Agent install,Codex,1.2.2,30,21 / command 2,Network or download failure
+383,https://github.com/scarif-labs/horus/issues/383,2026-12-13,open,Agent install,Claude Code,1.2.2,28,22 / command 1,Network or download failure
+385,https://github.com/scarif-labs/horus/issues/385,2026-12-14,open,Agent install,OpenCode,1.2.2,33,21 / command 4,Network or download failure
+386,https://github.com/scarif-labs/horus/issues/386,2026-12-14,open,Agent install,OpenCode,1.2.2,33,21 / command 4,Network or download failure
+391,https://github.com/scarif-labs/horus/issues/391,2026-12-16,open,Agent install,Claude Code,1.2.2,30,22 / command 1,HTTP download error
+394,https://github.com/scarif-labs/horus/issues/394,2026-12-18,open,Agent install,OpenCode,1.2.2,34,21 / command 1,Write failure
+395,https://github.com/scarif-labs/horus/issues/395,2026-12-19,open,Agent install,Claude Code,1.2.2,28,22 / command 1,Web page returned instead of installer
+26,https://github.com/scarif-labs/horus/issues/26,2026-10-14,closed,Related,Freebuff,-,-,-,Third-party Freebuff loader error
+29,https://github.com/scarif-labs/horus/issues/29,2026-10-15,closed,Related,Claude Code,-,36,-,Claude display corruption
+36,https://github.com/scarif-labs/horus/issues/36,2026-10-17,closed,Related,GitHub CLI,1.0.4,33,-,GitHub CLI setup failure
+50,https://github.com/scarif-labs/horus/issues/50,2026-10-18,closed,Related,Multiple,-,-,-,Different agent installation over SSH
+182,https://github.com/scarif-labs/horus/issues/182,2026-11-02,closed,Related,OpenCode,1.1.1,37,-,OpenCode paths and manual upgrade errors
+183,https://github.com/scarif-labs/horus/issues/183,2026-11-02,closed,Related,Multiple,-,-,-,Agent commands absent from PATH
+184,https://github.com/scarif-labs/horus/issues/184,2026-11-02,closed,Related,Multiple,-,-,-,Agent version management request
+253,https://github.com/scarif-labs/horus/issues/253,2026-11-12,closed,Related,Multiple,-,27,-,API 27 user switch tracker
+254,https://github.com/scarif-labs/horus/issues/254,2026-11-12,closed,Related,Claude Code,-,-,-,Claude trust prompt tracker
+345,https://github.com/scarif-labs/horus/issues/345,2026-11-28,open,Related,OpenCode,1.2.2,37,-,OpenCode display corruption
+2,https://github.com/scarif-labs/horus/issues/2,2026-10-08,closed,Other exit,GitHub CLI,1.0.3,36,Exit code 1,Prompt escape sequence
+4,https://github.com/scarif-labs/horus/issues/4,2026-10-08,closed,Other exit,GitHub CLI,1.0.3,36,Exit code 1,Other exit
+5,https://github.com/scarif-labs/horus/issues/5,2026-10-08,closed,Other exit,GitHub CLI,1.0.3,36,Exit code 1,Other exit
+10,https://github.com/scarif-labs/horus/issues/10,2026-10-12,closed,Other exit,GitHub CLI,1.0.3,36,Exit code 1,Other exit
+11,https://github.com/scarif-labs/horus/issues/11,2026-10-12,closed,Other exit,GitHub CLI,1.0.3,36,Exit code 1,No space left
+17,https://github.com/scarif-labs/horus/issues/17,2026-10-12,closed,Other exit,Shell,1.0.4,36,Exit code 1,Other exit
+24,https://github.com/scarif-labs/horus/issues/24,2026-10-13,closed,Other exit,GitHub CLI,1.0.3,34,Exit code 1,Prompt escape sequence
+25,https://github.com/scarif-labs/horus/issues/25,2026-10-14,closed,Other exit,GitHub CLI,1.0.4,30,Exit code 1,Prompt escape sequence
+30,https://github.com/scarif-labs/horus/issues/30,2026-10-16,closed,Other exit,GitHub CLI,1.0.4,36,Exit code 1,Other exit
+31,https://github.com/scarif-labs/horus/issues/31,2026-10-16,closed,Other exit,GitHub CLI,1.0.4,34,Exit code 1,Other exit
+34,https://github.com/scarif-labs/horus/issues/34,2026-10-16,closed,Other exit,GitHub CLI,1.0.4,36,Exit code 1,Other exit
+44,https://github.com/scarif-labs/horus/issues/44,2026-10-18,closed,Other exit,GitHub CLI,1.0.4,36,Exit code 1,Prompt escape sequence
+66,https://github.com/scarif-labs/horus/issues/66,2026-10-18,closed,Other exit,GitHub CLI,1.0.4,36,Exit code 1,Prompt escape sequence
+67,https://github.com/scarif-labs/horus/issues/67,2026-10-18,closed,Other exit,GitHub CLI,1.0.4,36,Exit code 1,Prompt escape sequence
+68,https://github.com/scarif-labs/horus/issues/68,2026-10-18,closed,Other exit,GitHub CLI,1.0.4,36,Exit code 1,Prompt escape sequence
+69,https://github.com/scarif-labs/horus/issues/69,2026-10-18,closed,Other exit,GitHub CLI,1.0.4,36,Exit code 1,Prompt escape sequence
+74,https://github.com/scarif-labs/horus/issues/74,2026-10-19,closed,Other exit,Shell,1.0.4,36,Exit code 127,Missing commands in shell
+79,https://github.com/scarif-labs/horus/issues/79,2026-10-20,closed,Other exit,GitHub CLI,1.0.4,36,Exit code 17,Other exit
+86,https://github.com/scarif-labs/horus/issues/86,2026-10-23,closed,Other exit,GitHub CLI,1.0.4,31,Exit code 1,Other exit
+135,https://github.com/scarif-labs/horus/issues/135,2026-10-27,closed,Other exit,GitHub CLI,1.1.0,35,Exit code 1,Prompt escape sequence
+145,https://github.com/scarif-labs/horus/issues/145,2026-10-29,closed,Other exit,GitHub CLI,1.1.1,29,Exit code 1,Prompt escape sequence
+149,https://github.com/scarif-labs/horus/issues/149,2026-10-29,closed,Other exit,GitHub CLI,1.1.1,36,Exit code 1,Prompt escape sequence
+159,https://github.com/scarif-labs/horus/issues/159,2026-10-31,closed,Other exit,Shell,1.1.1,37,Stopped by sigkill,SIGKILL
+199,https://github.com/scarif-labs/horus/issues/199,2026-11-06,closed,Other exit,Shell,1.1.1,34,Stopped by sigkill,SIGKILL
+259,https://github.com/scarif-labs/horus/issues/259,2026-11-13,closed,Other exit,GitHub CLI,1.2.1,36,Exit code 1,Prompt escape sequence
+267,https://github.com/scarif-labs/horus/issues/267,2026-11-15,closed,Other exit,GitHub CLI,1.1.1,35,Exit code 2,Go panic
+289,https://github.com/scarif-labs/horus/issues/289,2026-11-20,closed,Other exit,GitHub CLI,1.2.2,36,Exit code 137,Exit 137
+293,https://github.com/scarif-labs/horus/issues/293,2026-11-20,closed,Other exit,GitHub CLI,1.2.1,37,Exit code 148,Suspended
+316,https://github.com/scarif-labs/horus/issues/316,2026-11-24,closed,Other exit,GitHub CLI,1.2.2,36,Exit code 182,Exit 182 with devpts warning
+317,https://github.com/scarif-labs/horus/issues/317,2026-11-24,closed,Other exit,GitHub CLI,1.2.2,36,Exit code 182,Exit 182 with devpts warning
+84,https://github.com/scarif-labs/horus/issues/84,2026-10-23,closed,Shell install,Shell,1.1.0,35,-,Interrupted dpkg transaction
+89,https://github.com/scarif-labs/horus/issues/89,2026-10-23,closed,Shell install,Shell,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+91,https://github.com/scarif-labs/horus/issues/91,2026-10-23,closed,Shell install,Shell,1.1.0,35,-,Package lock or busy database
+97,https://github.com/scarif-labs/horus/issues/97,2026-10-24,closed,Shell install,Shell,1.1.0,33,-,Signal 11 during setup
+104,https://github.com/scarif-labs/horus/issues/104,2026-10-24,closed,Shell install,Shell,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+111,https://github.com/scarif-labs/horus/issues/111,2026-10-24,closed,Shell install,Shell,1.1.0,31,-,Package lock or busy database
+112,https://github.com/scarif-labs/horus/issues/112,2026-10-25,closed,Shell install,Shell,1.1.0,36,-,Interrupted dpkg transaction
+113,https://github.com/scarif-labs/horus/issues/113,2026-10-25,closed,Shell install,Shell,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+114,https://github.com/scarif-labs/horus/issues/114,2026-10-25,closed,Shell install,Shell,1.1.0,33,-,Signal 11 during setup
+118,https://github.com/scarif-labs/horus/issues/118,2026-10-25,closed,Shell install,Shell,1.1.0,34,-,Package lock or busy database
+119,https://github.com/scarif-labs/horus/issues/119,2026-10-25,closed,Shell install,Shell,1.1.0,34,-,Package lock or busy database
+127,https://github.com/scarif-labs/horus/issues/127,2026-10-26,closed,Shell install,Shell,1.1.0,35,-,Package lock or busy database
+128,https://github.com/scarif-labs/horus/issues/128,2026-10-26,closed,Shell install,Shell,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+132,https://github.com/scarif-labs/horus/issues/132,2026-10-26,closed,Shell install,Shell,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+134,https://github.com/scarif-labs/horus/issues/134,2026-10-27,closed,Shell install,Shell,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+138,https://github.com/scarif-labs/horus/issues/138,2026-10-28,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+146,https://github.com/scarif-labs/horus/issues/146,2026-10-29,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+147,https://github.com/scarif-labs/horus/issues/147,2026-10-29,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+151,https://github.com/scarif-labs/horus/issues/151,2026-10-29,closed,Shell install,Shell,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+152,https://github.com/scarif-labs/horus/issues/152,2026-10-30,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+153,https://github.com/scarif-labs/horus/issues/153,2026-10-30,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+162,https://github.com/scarif-labs/horus/issues/162,2026-10-31,closed,Shell install,Shell,1.1.0,36,-,Interrupted dpkg transaction
+163,https://github.com/scarif-labs/horus/issues/163,2026-10-31,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+164,https://github.com/scarif-labs/horus/issues/164,2026-10-31,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+166,https://github.com/scarif-labs/horus/issues/166,2026-11-01,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+168,https://github.com/scarif-labs/horus/issues/168,2026-11-01,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+169,https://github.com/scarif-labs/horus/issues/169,2026-11-01,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+171,https://github.com/scarif-labs/horus/issues/171,2026-11-01,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+172,https://github.com/scarif-labs/horus/issues/172,2026-11-01,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+176,https://github.com/scarif-labs/horus/issues/176,2026-11-02,closed,Shell install,Shell,1.1.1,33,-,Signal 11 during setup
+177,https://github.com/scarif-labs/horus/issues/177,2026-11-02,closed,Shell install,Shell,1.1.1,31,-,Empty setup diagnostics
+187,https://github.com/scarif-labs/horus/issues/187,2026-11-02,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+190,https://github.com/scarif-labs/horus/issues/190,2026-11-03,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+192,https://github.com/scarif-labs/horus/issues/192,2026-11-04,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+193,https://github.com/scarif-labs/horus/issues/193,2026-11-04,closed,Shell install,Shell,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+194,https://github.com/scarif-labs/horus/issues/194,2026-11-04,closed,Shell install,Shell,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+202,https://github.com/scarif-labs/horus/issues/202,2026-11-06,closed,Shell install,Shell,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+203,https://github.com/scarif-labs/horus/issues/203,2026-11-07,closed,Shell install,Shell,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+205,https://github.com/scarif-labs/horus/issues/205,2026-11-07,closed,Shell install,Shell,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+210,https://github.com/scarif-labs/horus/issues/210,2026-11-07,closed,Shell install,Shell,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+212,https://github.com/scarif-labs/horus/issues/212,2026-11-08,closed,Shell install,Shell,1.1.1,30,-,Signal 11 during setup
+213,https://github.com/scarif-labs/horus/issues/213,2026-11-08,closed,Shell install,Shell,1.2.0,36,unavailable,Install already in progress
+216,https://github.com/scarif-labs/horus/issues/216,2026-11-08,closed,Shell install,Shell,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+217,https://github.com/scarif-labs/horus/issues/217,2026-11-08,closed,Shell install,Shell,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+218,https://github.com/scarif-labs/horus/issues/218,2026-11-08,closed,Shell install,Shell,1.2.0,36,21 / command 4,Package setup failure
+220,https://github.com/scarif-labs/horus/issues/220,2026-11-08,closed,Shell install,Shell,1.2.0,31,unavailable,Install already in progress
+221,https://github.com/scarif-labs/horus/issues/221,2026-11-09,closed,Shell install,Shell,1.2.0,33,21 / command 11,Package setup failure
+225,https://github.com/scarif-labs/horus/issues/225,2026-11-10,closed,Shell install,Shell,1.2.0,35,unavailable,Install already in progress
+227,https://github.com/scarif-labs/horus/issues/227,2026-11-10,closed,Shell install,Shell,-,-,-,Shell setup title only
+228,https://github.com/scarif-labs/horus/issues/228,2026-11-10,closed,Shell install,Shell,1.2.0,36,164,Setup failed with limited diagnostics
+229,https://github.com/scarif-labs/horus/issues/229,2026-11-10,closed,Shell install,Shell,1.2.0,35,21 / command 11,Package setup failure
+231,https://github.com/scarif-labs/horus/issues/231,2026-11-10,closed,Shell install,Shell,1.2.0,35,21 / command 11,Network or download failure
+233,https://github.com/scarif-labs/horus/issues/233,2026-11-10,closed,Shell install,Shell,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+234,https://github.com/scarif-labs/horus/issues/234,2026-11-10,closed,Shell install,Shell,1.2.0,31,unavailable,Install already in progress
+235,https://github.com/scarif-labs/horus/issues/235,2026-11-10,closed,Shell install,Shell,1.2.0,37,21 / command 100,Package setup failure
+236,https://github.com/scarif-labs/horus/issues/236,2026-11-10,closed,Shell install,Shell,1.2.0,37,21 / command 164,Package setup failure
+237,https://github.com/scarif-labs/horus/issues/237,2026-11-10,closed,Shell install,Shell,1.2.0,35,unavailable,Install already in progress
+238,https://github.com/scarif-labs/horus/issues/238,2026-11-10,closed,Shell install,Shell,1.2.0,35,unavailable,Install already in progress
+241,https://github.com/scarif-labs/horus/issues/241,2026-11-10,closed,Shell install,Shell,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+248,https://github.com/scarif-labs/horus/issues/248,2026-11-11,closed,Shell install,Shell,1.2.1,30,unavailable,Install already in progress
+249,https://github.com/scarif-labs/horus/issues/249,2026-11-11,closed,Shell install,Shell,1.2.1,33,21 / command 13,Package setup failure
+250,https://github.com/scarif-labs/horus/issues/250,2026-11-12,closed,Shell install,Shell,-,-,-,Empty setup diagnostics
+251,https://github.com/scarif-labs/horus/issues/251,2026-11-12,closed,Shell install,Shell,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+258,https://github.com/scarif-labs/horus/issues/258,2026-11-12,closed,Shell install,Shell,1.2.1,36,21 / command 11,Package setup failure
+260,https://github.com/scarif-labs/horus/issues/260,2026-11-13,closed,Shell install,Shell,1.2.0,31,unavailable,Install already in progress
+264,https://github.com/scarif-labs/horus/issues/264,2026-11-13,closed,Shell install,Shell,1.2.1,35,unavailable,Install already in progress
+270,https://github.com/scarif-labs/horus/issues/270,2026-11-15,closed,Shell install,Shell,1.2.1,31,130,Setup failed with limited diagnostics
+274,https://github.com/scarif-labs/horus/issues/274,2026-11-15,closed,Shell install,Shell,1.2.1,35,unavailable,Install already in progress
+275,https://github.com/scarif-labs/horus/issues/275,2026-11-16,closed,Shell install,Shell,1.2.1,36,unavailable,Install already in progress
+276,https://github.com/scarif-labs/horus/issues/276,2026-11-16,closed,Shell install,Shell,1.2.0,31,unavailable,Empty setup diagnostics
+279,https://github.com/scarif-labs/horus/issues/279,2026-11-16,closed,Shell install,Shell,1.2.1,33,unavailable,Install already in progress
+281,https://github.com/scarif-labs/horus/issues/281,2026-11-17,closed,Shell install,Shell,1.2.0,29,unavailable,Setup failed with limited diagnostics
+282,https://github.com/scarif-labs/horus/issues/282,2026-11-17,closed,Shell install,Shell,1.2.1,34,unavailable,Install already in progress
+283,https://github.com/scarif-labs/horus/issues/283,2026-11-17,closed,Shell install,Shell,1.2.1,35,21 / command 11,Package setup failure
+286,https://github.com/scarif-labs/horus/issues/286,2026-11-19,closed,Shell install,Shell,1.2.2,36,137,Killed or exit 137 during setup
+288,https://github.com/scarif-labs/horus/issues/288,2026-11-19,closed,Shell install,Shell,1.2.1,35,unavailable,Install already in progress
+290,https://github.com/scarif-labs/horus/issues/290,2026-11-20,closed,Shell install,Shell,1.2.2,36,unavailable,Empty setup diagnostics
+294,https://github.com/scarif-labs/horus/issues/294,2026-11-20,closed,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+295,https://github.com/scarif-labs/horus/issues/295,2026-11-20,closed,Shell install,Shell,1.2.0,33,unavailable,API 33 empty log (possible pre-exec crash)
+298,https://github.com/scarif-labs/horus/issues/298,2026-11-20,closed,Shell install,Shell,1.2.2,37,1,Setup failed with limited diagnostics
+300,https://github.com/scarif-labs/horus/issues/300,2026-11-20,closed,Shell install,Shell,1.2.1,36,unavailable,Install already in progress
+301,https://github.com/scarif-labs/horus/issues/301,2026-11-20,closed,Shell install,Shell,1.2.1,36,unavailable,Install already in progress
+302,https://github.com/scarif-labs/horus/issues/302,2026-11-20,closed,Shell install,Shell,1.2.1,36,unavailable,Install already in progress
+307,https://github.com/scarif-labs/horus/issues/307,2026-11-22,closed,Shell install,Shell,1.2.2,35,21 / command 11,Network or download failure
+308,https://github.com/scarif-labs/horus/issues/308,2026-11-22,closed,Shell install,Shell,1.2.2,35,21 / command 11,Network or download failure
+311,https://github.com/scarif-labs/horus/issues/311,2026-11-23,closed,Shell install,Shell,1.2.1,34,unavailable,Install already in progress
+313,https://github.com/scarif-labs/horus/issues/313,2026-11-23,closed,Shell install,Shell,1.2.2,36,137,Killed or exit 137 during setup
+320,https://github.com/scarif-labs/horus/issues/320,2026-11-25,closed,Shell install,Shell,1.2.1,36,21 / command 137,Killed or exit 137 during setup
+321,https://github.com/scarif-labs/horus/issues/321,2026-11-25,closed,Shell install,Shell,1.2.1,36,137,Killed or exit 137 during setup
+322,https://github.com/scarif-labs/horus/issues/322,2026-11-25,closed,Shell install,Shell,1.2.1,36,21 / command 137,Killed or exit 137 during setup
+327,https://github.com/scarif-labs/horus/issues/327,2026-11-25,open,Shell install,Shell,1.2.2,34,21 / command 11,Network or download failure
+328,https://github.com/scarif-labs/horus/issues/328,2026-11-25,closed,Shell install,Shell,1.2.2,34,21 / command 11,Network or download failure
+329,https://github.com/scarif-labs/horus/issues/329,2026-11-25,open,Shell install,Shell,1.2.2,33,21 / command 3,Network or download failure
+330,https://github.com/scarif-labs/horus/issues/330,2026-11-25,closed,Shell install,Shell,1.2.0,35,unavailable,Empty setup diagnostics
+349,https://github.com/scarif-labs/horus/issues/349,2026-11-30,open,Shell install,Shell,1.2.2,36,unavailable,Empty setup diagnostics
+351,https://github.com/scarif-labs/horus/issues/351,2026-12-01,open,Shell install,Shell,1.1.0,33,-,API 33 empty log (possible pre-exec crash)
+357,https://github.com/scarif-labs/horus/issues/357,2026-12-02,open,Shell install,Shell,1.1.1,33,-,API 33 empty log (possible pre-exec crash)
+358,https://github.com/scarif-labs/horus/issues/358,2026-12-02,open,Shell install,Shell,1.2.1,29,unavailable,Install already in progress
+359,https://github.com/scarif-labs/horus/issues/359,2026-12-03,open,Shell install,Shell,1.2.0,35,unavailable,Install already in progress
+364,https://github.com/scarif-labs/horus/issues/364,2026-12-04,open,Shell install,Shell,1.2.2,36,21 / command 137,Killed or exit 137 during setup
+365,https://github.com/scarif-labs/horus/issues/365,2026-12-04,open,Shell install,Shell,1.2.1,33,21 / command 11,Package setup failure
+366,https://github.com/scarif-labs/horus/issues/366,2026-12-04,open,Shell install,Shell,1.2.1,33,21 / command 11,Network or download failure
+371,https://github.com/scarif-labs/horus/issues/371,2026-12-05,open,Shell install,Shell,1.2.2,34,137,Killed or exit 137 during setup
+372,https://github.com/scarif-labs/horus/issues/372,2026-12-05,open,Shell install,Shell,1.2.2,34,unavailable,Installer stage known but process status missing
+373,https://github.com/scarif-labs/horus/issues/373,2026-12-05,open,Shell install,Shell,1.2.2,34,137,Killed or exit 137 during setup
+376,https://github.com/scarif-labs/horus/issues/376,2026-12-07,open,Shell install,Shell,1.2.2,36,21 / command 2,Package setup failure
+389,https://github.com/scarif-labs/horus/issues/389,2026-12-16,open,Shell install,Shell,1.2.1,35,unavailable,Install already in progress
+396,https://github.com/scarif-labs/horus/issues/396,2026-12-19,open,Shell install,Shell,1.2.2,36,21 / command 100,Package setup failure

@@ -396,7 +396,7 @@ class TerminalToolchainDeviceTest {
         if (target == TerminalRuntimeContract.TOOLCHAIN_TARGET_CODEX ||
           target == TerminalRuntimeContract.TOOLCHAIN_TARGET_OPENCODE
         ) {
-          corruptHarnessPayload(paths.home, target)
+          corruptHarnessPayload(launcher, paths.home, target)
           assertTrue(
             "$target corrupted payload was incorrectly considered ready",
             !launcher.hasProvisionedToolchain(rootfs, paths.home, target),
@@ -438,17 +438,11 @@ class TerminalToolchainDeviceTest {
     }
   }
 
-  private fun corruptHarnessPayload(home: File, target: String) {
-    val payload = when (target) {
-      TerminalRuntimeContract.TOOLCHAIN_TARGET_CODEX ->
-        File(home, ".local/lib/node_modules/@openai/codex/bin/codex.js")
-      TerminalRuntimeContract.TOOLCHAIN_TARGET_OPENCODE ->
-        File(home, ".local/lib/node_modules/opencode-ai/bin/opencode.exe")
-      else -> error("unsupported repair target: $target")
+  private fun corruptHarnessPayload(launcher: ProotSessionLauncher, home: File, target: String) {
+    val payload = requireNotNull(launcher.installedAgentPayload(home, target)) {
+      "missing validated native payload for $target"
     }
-    requireNotNull(payload.parentFile).mkdirs()
-    val entrypoint = payload.path
-    payload.writeText("#!/bin/sh\nexec /usr/bin/node $entrypoint \"\$@\"\n")
+    payload.writeText("corrupt test fixture")
   }
 
   private fun startSession(

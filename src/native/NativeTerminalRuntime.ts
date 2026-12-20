@@ -231,6 +231,7 @@ export type ProvisionToolchainResponse = {
   outcome?: string;
   stage?: string;
   exitCode?: number;
+  signal?: string;
   commandExitCode?: number;
   log?: string;
 };
@@ -430,6 +431,10 @@ export type SubscribeSessionEventsResponse = {
   firstAvailableSeq?: number;
   lastEmittedSeq?: number;
   replayAvailable?: boolean;
+  stage?: string;
+  agentVersion?: string;
+  distro?: string;
+  commandExitCode?: number;
   exitCode?: number;
   signal?: string;
   exitReason?: string;
@@ -639,6 +644,10 @@ export type TerminalSessionExitEvent = {
   sessionId: string;
   reason: string;
   exitCode?: number;
+  stage?: string;
+  agentVersion?: string;
+  distro?: string;
+  commandExitCode?: number;
   signal?: string;
 };
 

@@ -1,0 +1,6 @@
+- Redesigned desktop, accounts, and settings
+- New native terminal engine with scrollback search, touch selection, and improved keyboard handling
+- Recall recent project folders and reopen minimized terminals
+- Show clearer fixes for agent sign-in, trust, connection, and install failures
+- Keep terminal output out of prefilled issue reports
+- Validate agent installs before switching versions and retain a rollback option

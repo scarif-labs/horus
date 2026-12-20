@@ -142,7 +142,13 @@ class ProotSessionLauncher(
     harnessHomes: List<HarnessHome> = emptyList(),
   ): LaunchSpec {
     require(TerminalRuntimeContract.isValidToolchainTarget(target)) { "toolchain target is invalid" }
-    val command = sessionCommand ?: "exec zsh -l"
+    val requestedCommand = sessionCommand ?: "exec zsh -l"
+    // Saved windows can still contain the tile's old, explicit socket argument.
+    val command = if (target == TerminalRuntimeContract.TOOLCHAIN_TARGET_CLAUDE) {
+      requestedCommand.replace(LEGACY_CLAUDE_COMMAND, "exec command claude")
+    } else {
+      requestedCommand
+    }
     require(command.isNotEmpty() && command.length <= MAX_SESSION_COMMAND_LENGTH) {
       "session command is invalid"
     }
@@ -185,7 +191,10 @@ class ProotSessionLauncher(
     val environment = buildList {
       addAll(launch.environment)
       if (rootHelper) add("HORUS_ROOT_HELPER=1")
-      if (!provision) add("HORUS_SKIP_TOOLCHAIN_PROVISION=1")
+      if (!provision) {
+        add("HORUS_SKIP_TOOLCHAIN_PROVISION=1")
+        installedAgentVersion(guestHomeDir, target)?.let { add("HORUS_INSTALLED_AGENT_VERSION=$it") }
+      }
     }
     return launch.copy(environment = environment)
   }
@@ -296,6 +305,7 @@ class ProotSessionLauncher(
     }
     prepareResolverFile(rootfsDir)
     prepareCodexProfile(guestHomeDir)
+    if (toolchainTarget in AGENT_STUB_TARGETS) installAgentInstaller(rootfsDir)
     when (toolchainTarget) {
       TerminalRuntimeContract.TOOLCHAIN_TARGET_CODEX -> prepareGlobalAgentInstructions(
         guestHomeDir,
@@ -465,6 +475,10 @@ class ProotSessionLauncher(
     }
   }
 
+  private fun installAgentInstaller(rootfsDir: File) {
+    writeGuestFile(rootfsDir, GUEST_AGENT_INSTALLER_PATH, "$AGENT_INSTALLER_SCRIPT\n".toByteArray(), executable = true)
+  }
+
   /**
    * Lists where the app's harness homes are mounted, for the `codex`,
    * `claude`, and `opencode` commands outside the app's own harness sessions.
@@ -472,7 +486,7 @@ class ProotSessionLauncher(
   private fun installAgentHomes(rootfsDir: File, harnessHomes: List<HarnessHome>) {
     val content = harnessHomes.joinToString("") { "${it.target}=/home/${it.username}\n" }
     writeGuestFile(rootfsDir, GUEST_AGENT_HOMES_PATH, content.toByteArray(), executable = false)
-    writeGuestFile(rootfsDir, GUEST_AGENT_INSTALLER_PATH, "$AGENT_INSTALLER_SCRIPT\n".toByteArray(), executable = true)
+    installAgentInstaller(rootfsDir)
     AGENT_STUB_TARGETS.forEach { agent ->
       val guestPath = "/usr/local/bin/$agent"
       val existing = File(rootfsDir, guestPath.trim('/'))
@@ -1090,17 +1104,7 @@ class ProotSessionLauncher(
     val vendor = File(platformRoot, "vendor/aarch64-unknown-linux-musl")
     val native = listOf(File(vendor, "bin/codex"), File(vendor, "codex/codex"))
       .firstOrNull { it.isFile && it.canExecute() } ?: return null
-    // A script/empty file is not a Linux ARM64 native payload.
-    val valid = runCatching {
-      native.inputStream().use {
-        val header = ByteArray(20)
-        it.read(header) == 20 && header[0] == 0x7f.toByte() &&
-          header[1] == 0x45.toByte() && header[2] == 0x4c.toByte() && header[3] == 0x46.toByte() &&
-          header[4] == 2.toByte() && header[5] == 1.toByte() &&
-          header[18] == 0xb7.toByte() && header[19] == 0.toByte()
-      }
-    }.getOrDefault(false)
-    if (!valid) return null
+    if (!hasArm64Elf(native)) return null
     val identities = listOf(
       File(packageRoot, "bin/codex.js"), File(packageRoot, "package.json"),
       File(platformRoot, "package.json"), native,
@@ -1155,10 +1159,75 @@ class ProotSessionLauncher(
     }
   }
 
-  private fun hasClaudeLauncher(guestHomeDir: File): Boolean {
-    val launcher = File(guestHomeDir, ".local/bin/claude")
-    return launcher.isFile && launcher.canExecute() && !Files.isSymbolicLink(launcher.toPath())
+  internal fun installedAgentVersion(guestHomeDir: File, target: String): String? =
+    installedAgentReceipt(guestHomeDir, target)?.first ?: legacyAgentVersion(guestHomeDir, target)
+
+  internal fun installedAgentPayload(guestHomeDir: File, target: String): File? =
+    installedAgentReceipt(guestHomeDir, target)?.second
+
+  private fun installedAgentReceipt(guestHomeDir: File, target: String): Pair<String, File>? {
+    if (target !in listOf("claude", "codex", "opencode")) return null
+    val launcher = File(guestHomeDir, ".local/bin/$target")
+    if (!launcher.isFile || !launcher.canExecute() || Files.isSymbolicLink(launcher.toPath()) ||
+      launcher.length() !in 1..1024) return null
+    return runCatching {
+      val lines = launcher.readLines(Charsets.US_ASCII)
+      if (lines.firstOrNull() != "#!/bin/sh") return null
+      val receipt = lines.getOrNull(1)?.split(' ') ?: return null
+      if (receipt.size != 5 || receipt[0] != "#" || receipt[1] != "horus-agent-v1") return null
+      val (_, _, version, relativePath, stamp) = receipt
+      if (!HarnessInstall.VERSION_PATTERN.matches(version) ||
+        !Regex("[a-zA-Z0-9/@._-]+").matches(relativePath) ||
+        relativePath.split('/').any { it.isEmpty() || it == "." || it == ".." }) return null
+      if (!relativePath.startsWith(".local/share/horus-agents/$target/release.") &&
+        !relativePath.startsWith(".local/share/claude/versions/") &&
+        !relativePath.startsWith(".local/lib/node_modules/")) return null
+      if (lines.lastOrNull() != """exec "${'$'}HOME/$relativePath" "${'$'}@"""") return null
+      val payload = File(guestHomeDir, relativePath)
+      if (!hasArm64Elf(payload) || filePayloadStamp(payload) != stamp) return null
+      version to payload
+    }.getOrNull()
   }
+
+  private fun legacyAgentVersion(guestHomeDir: File, target: String): String? {
+    val packagePath = when (target) {
+      "codex" -> ".local/lib/node_modules/@openai/codex"
+      "opencode" -> ".local/lib/node_modules/opencode-ai"
+      else -> return null
+    }
+    if (!hasLegacyAgentStamp(guestHomeDir, target) ||
+      !hasPortableShellLauncher(guestHomeDir, target, "$packagePath/bin/" +
+        if (target == "codex") "codex.js" else "opencode")) return null
+    return runCatching {
+      val metadata = File(guestHomeDir, "$packagePath/package.json")
+      if (metadata.length() !in 1..64_000) return null
+      org.json.JSONObject(metadata.readText())
+        .getString("version").takeIf(HarnessInstall.VERSION_PATTERN::matches)
+    }.getOrNull()
+  }
+
+  private fun hasLegacyAgentStamp(guestHomeDir: File, target: String): Boolean {
+    val stamp = when (target) {
+      "codex" -> codexPayloadStamp(guestHomeDir)
+      "opencode" -> openCodePayloadStamp(guestHomeDir)
+      else -> null
+    } ?: return false
+    val marker = File(guestHomeDir, ".cache/horus/$target.ready")
+    return marker.isFile && marker.length() in 1..512 &&
+      runCatching { marker.readText(Charsets.US_ASCII).trim() == "ready:$stamp" }.getOrDefault(false)
+  }
+
+  private fun hasArm64Elf(payload: File): Boolean =
+    payload.isFile && payload.canExecute() && runCatching {
+      payload.inputStream().use {
+        val header = ByteArray(20)
+        it.read(header) == header.size &&
+          header[0] == 0x7f.toByte() && header[1] == 0x45.toByte() &&
+          header[2] == 0x4c.toByte() && header[3] == 0x46.toByte() &&
+          header[4] == 2.toByte() && header[5] == 1.toByte() &&
+          header[18] == 0xb7.toByte() && header[19] == 0.toByte()
+      }
+    }.getOrDefault(false)
 
   private fun hasPortableShellLauncher(
     guestHomeDir: File,
@@ -1179,40 +1248,23 @@ class ProotSessionLauncher(
     require(TerminalRuntimeContract.isValidToolchainTarget(target)) { "toolchain target is invalid" }
     val rootfsZsh = listOf(File(rootfsDir, "bin/zsh"), File(rootfsDir, "usr/bin/zsh"))
       .any { it.isFile && it.canExecute() }
-    val userBin = File(guestHomeDir, ".local/bin")
     if (!rootfsZsh) return false
     if (target == TerminalRuntimeContract.TOOLCHAIN_TARGET_SHELL) return hasBaseUtilities(rootfsDir)
-    val readyMarker = File(guestHomeDir, ".cache/horus/$target.ready")
     if (target == TerminalRuntimeContract.TOOLCHAIN_TARGET_GITHUB) {
       val rootfsGh = listOf(File(rootfsDir, "bin/gh"), File(rootfsDir, "usr/bin/gh"))
         .any { it.isFile && it.canExecute() }
-      return rootfsGh && readyMarker.isFile
+      return rootfsGh && File(guestHomeDir, ".cache/horus/github.ready").isFile
     }
-    if (target == TerminalRuntimeContract.TOOLCHAIN_TARGET_CLAUDE) {
-      // The native installer creates an absolute /root symlink. Provisioning
-      // rewrites it to a HOME-relative wrapper because interactive sessions
-      // run as the configured Alpine user, not root.
-      return readyMarker.isFile && hasClaudeLauncher(guestHomeDir)
-    }
+    val managed = installedAgentReceipt(guestHomeDir, target) != null
+    if (target == TerminalRuntimeContract.TOOLCHAIN_TARGET_CLAUDE) return managed
     val rootfsNode = File(rootfsDir, "usr/bin/node").let { it.isFile && it.canExecute() }
-    // apk installs npm in /usr/bin; on Debian it is npm's own release in /usr/local/bin.
     val rootfsNpm = listOf(File(rootfsDir, "usr/bin/npm"), File(rootfsDir, "usr/local/bin/npm"))
       .any { it.isFile && it.canExecute() }
-    val launcher = when (target) {
-      TerminalRuntimeContract.TOOLCHAIN_TARGET_CLAUDE -> "claude"
-      TerminalRuntimeContract.TOOLCHAIN_TARGET_CODEX -> "codex"
-      TerminalRuntimeContract.TOOLCHAIN_TARGET_OPENCODE -> "opencode"
-      else -> return false
+    if (managed) {
+      return target != TerminalRuntimeContract.TOOLCHAIN_TARGET_CODEX || hasProcpsPs(rootfsDir)
     }
-    val markerReady = if (target == TerminalRuntimeContract.TOOLCHAIN_TARGET_OPENCODE ||
-      target == TerminalRuntimeContract.TOOLCHAIN_TARGET_CODEX) {
-      val stamp = if (target == TerminalRuntimeContract.TOOLCHAIN_TARGET_CODEX) codexPayloadStamp(guestHomeDir)
-        else openCodePayloadStamp(guestHomeDir)
-      stamp != null && readyMarker.isFile && readyMarker.length() in 1..512 &&
-        runCatching { readyMarker.readText(Charsets.US_ASCII).trim() == "ready:$stamp" }.getOrDefault(false)
-    } else {
-      readyMarker.isFile
-    }
+    val launcher = target
+    val markerReady = hasLegacyAgentStamp(guestHomeDir, target)
     return rootfsNode && rootfsNpm && markerReady && when (target) {
       TerminalRuntimeContract.TOOLCHAIN_TARGET_CODEX ->
         hasPortableShellLauncher(guestHomeDir, launcher, ".local/lib/node_modules/@openai/codex/bin/codex.js") &&
@@ -1345,6 +1397,9 @@ class ProotSessionLauncher(
       export DOTNET_CLI_USE_MSBUILD_SERVER="${'$'}{DOTNET_CLI_USE_MSBUILD_SERVER:-0}"
       export UseSharedCompilation="${'$'}{UseSharedCompilation:-false}"
     """.trimIndent()
+    private val LEGACY_CLAUDE_COMMAND =
+      """exec claude --messaging-socket-path "/tmp/claude-messaging-${'$'}(id -u)/${'$'}${'$'}.sock""""
+
     private fun zshrcBlock(theme: ZshTheme): String = """
       $ZSHRC_BEGIN
 ${ZSH_EXIT_SCRIPT.prependIndent("      ")}
@@ -1367,15 +1422,6 @@ ${ZSH_EXIT_SCRIPT.prependIndent("      ")}
       # under Android PRoot (see the profile block).
       codex() {
         command codex --sandbox danger-full-access --no-daemon "${'$'}@"
-      }
-      # Claude turns cross-session messaging off (with a warning) when it
-      # cannot find a uid map, which Android kernels lack. Pass a socket, as
-      # the app's own Claude sessions do.
-      claude() {
-        case " ${'$'}* " in
-          *" --messaging-socket-path"*) command claude "${'$'}@" ;;
-          *) command claude --messaging-socket-path "/tmp/claude-messaging-${'$'}(id -u)/${'$'}${'$'}-${'$'}RANDOM.sock" "${'$'}@" ;;
-        esac
       }
       export HORUS_CODEX_MODE=unsandboxed
       if [[ "${'$'}{HORUS_BOOTSTRAP:-}" == 1 ]]; then
@@ -1438,10 +1484,6 @@ ${theme.script().prependIndent("      ")}
     internal const val UPSTREAM_NPM_VERSION = "11.12.1"
     internal const val UPSTREAM_NPM_INTEGRITY =
       "sha512-zcoUuF1kezGSAo0CqtvoLXX3mkRqzuqYdL6Y5tdo8g69NVV3CkjQ6ZBhBgB4d7vGkPcV6TcvLi3GRKPDFX+xTA=="
-    /** Shown when claude.ai/install.sh comes back as something other than a script. */
-    internal const val CLAUDE_INSTALLER_NOT_SCRIPT =
-      "claude.ai sent a web page instead of the Claude Code installer. Claude Code may not be available in your country, or this network blocks it."
-
     /**
      * One package install at a time on this Linux. Every session, harness
      * user, and SSH login shares the rootfs, and apt and apk fail at once
@@ -1600,7 +1642,8 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
         npm_registry=${'$'}{npm_config_registry:-https://registry.npmjs.org}
         npm_registry=${'$'}{npm_registry%/}
         npm_work=${'$'}(mktemp -d /root/.cache/horus/npm.XXXXXX) || return 1
-        if node -e '
+        npm_result=0
+        node -e '
           const [url, integrity, out] = process.argv.slice(1);
           (async () => {
             const response = await fetch(url, {signal: AbortSignal.timeout(300000)});
@@ -1609,158 +1652,26 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
             const digest = "sha512-" + require("crypto").createHash("sha512").update(body).digest("base64");
             if (digest !== integrity) throw new Error("npm download failed its checksum");
             require("fs").writeFileSync(out, body);
-          })().catch(error => { console.error(error.message); process.exit(1); });
-        ' "${'$'}npm_registry/npm/-/npm-$UPSTREAM_NPM_VERSION.tgz" "$UPSTREAM_NPM_INTEGRITY" "${'$'}npm_work/npm.tgz" &&
-          mkdir -p "${'$'}npm_work/npm" /usr/local/lib/node_modules /usr/local/bin &&
-          tar -xzf "${'$'}npm_work/npm.tgz" -C "${'$'}npm_work/npm" --strip-components=1 &&
-          rm -rf "${'$'}upstream_npm_dir" &&
-          mv "${'$'}npm_work/npm" "${'$'}upstream_npm_dir" &&
-          printf '#!/bin/sh\nexec node %s/bin/npm-cli.js "$@"\n' "${'$'}upstream_npm_dir" > /usr/local/bin/npm &&
-          printf '#!/bin/sh\nexec node %s/bin/npx-cli.js "$@"\n' "${'$'}upstream_npm_dir" > /usr/local/bin/npx &&
-          chmod 755 /usr/local/bin/npm /usr/local/bin/npx; then
-          npm_result=0
-        else
-          npm_result=1
+          })().catch(error => {
+            const code = error && error.cause && error.cause.code ? " (" + error.cause.code + ")" : "";
+            console.error((error && error.message ? error.message : String(error)) + code);
+            process.exit(1);
+          });
+        ' "${'$'}npm_registry/npm/-/npm-$UPSTREAM_NPM_VERSION.tgz" "$UPSTREAM_NPM_INTEGRITY" "${'$'}npm_work/npm.tgz" || npm_result=${'$'}?
+        if [ "${'$'}npm_result" -eq 0 ]; then
+          {
+            mkdir -p "${'$'}npm_work/npm" /usr/local/lib/node_modules /usr/local/bin &&
+              tar -xzf "${'$'}npm_work/npm.tgz" -C "${'$'}npm_work/npm" --strip-components=1 &&
+              rm -rf "${'$'}upstream_npm_dir" &&
+              mv "${'$'}npm_work/npm" "${'$'}upstream_npm_dir" &&
+              printf '#!/bin/sh\nexec node %s/bin/npm-cli.js "$@"\n' "${'$'}upstream_npm_dir" > /usr/local/bin/npm &&
+              printf '#!/bin/sh\nexec node %s/bin/npx-cli.js "$@"\n' "${'$'}upstream_npm_dir" > /usr/local/bin/npx &&
+              chmod 755 /usr/local/bin/npm /usr/local/bin/npx
+          } || npm_result=${'$'}?
         fi
         rm -rf "${'$'}npm_work"
         return "${'$'}npm_result"
       }
-    """.trimIndent()
-    // npm may successfully install the JS wrapper while skipping its optional
-    // native package. Install the exact declared alias as a required package
-    // on recovery; both Linux layouts contain Alpine-compatible musl binaries.
-    internal val CODEX_INSTALL_SCRIPT = """
-      codex_entry="${'$'}HOME/.local/lib/node_modules/@openai/codex/bin/codex.js"
-      codex_native_path() {
-        codex_root=${'$'}{codex_entry%/bin/codex.js}
-        codex_platform=${'$'}codex_root
-        for candidate in "${'$'}codex_root/node_modules/@openai/codex-linux-arm64" "${'$'}{codex_root%/codex}/codex-linux-arm64"; do
-          if [ -f "${'$'}candidate/package.json" ]; then codex_platform=${'$'}candidate; break; fi
-        done
-        for candidate in "${'$'}codex_platform/vendor/aarch64-unknown-linux-musl/bin/codex" "${'$'}codex_platform/vendor/aarch64-unknown-linux-musl/codex/codex"; do
-          if [ -x "${'$'}candidate" ]; then codex_native=${'$'}candidate; return 0; fi
-        done
-        return 1
-      }
-      codex_stamp() {
-        # File identities cover the wrapper, declared version, selected alias
-        # and native payload. Routine SSH checks start neither Node nor Codex.
-        codex_native_path || return 1
-        codex_stats=${'$'}(stat -L -c '%s:%Y:%i:%d' "${'$'}codex_entry" "${'$'}codex_root/package.json" "${'$'}codex_platform/package.json" "${'$'}codex_native") || return 1
-        codex_metadata=${'$'}(sha256sum "${'$'}codex_root/package.json" "${'$'}codex_platform/package.json") || return 1
-        printf '%s\n' "${'$'}codex_stats" | tr '\n' ','
-        printf '%s\n' "${'$'}codex_metadata" | cut -d ' ' -f 1 | tr '\n' ','
-      }
-      codex_metadata_valid() {
-        codex_native_path || return 1
-        /usr/bin/node --input-type=commonjs -e '
-          const fs = require("fs");
-          const [root, platform, binary] = process.argv.slice(1);
-          const wrapper = JSON.parse(fs.readFileSync(root + "/package.json"));
-          const native = JSON.parse(fs.readFileSync(platform + "/package.json"));
-          const spec = wrapper.optionalDependencies?.["@openai/codex-linux-arm64"];
-          if (platform !== root) {
-            if (!spec?.startsWith("npm:@openai/codex@") || native.version !== spec.slice("npm:@openai/codex@".length) || native.version !== wrapper.version + "-linux-arm64") process.exit(1);
-          } else if (spec || !wrapper.version) process.exit(1);
-          const fd = fs.openSync(binary, "r"), h = Buffer.alloc(20);
-          const size = fs.readSync(fd, h, 0, 20, 0); fs.closeSync(fd);
-          if (size !== 20 || h.readUInt32BE(0) !== 0x7f454c46 || h[4] !== 2 || h[5] !== 1 || h.readUInt16LE(18) !== 183) process.exit(1);
-        ' "${'$'}codex_root" "${'$'}codex_platform" "${'$'}codex_native"
-      }
-      codex_works() {
-        timeout -s KILL 20 /usr/bin/node "${'$'}codex_entry" --version
-      }
-      codex_stamped() {
-        codex_identity=${'$'}(codex_stamp) && [ -n "${'$'}codex_identity" ] &&
-          [ "${'$'}(cat "${'$'}HOME/.cache/horus/codex.ready" 2>/dev/null)" = "ready:${'$'}codex_identity" ]
-      }
-      mark_codex_ready() {
-        codex_identity=${'$'}(codex_stamp) && [ -n "${'$'}codex_identity" ] || {
-          rm -f "${'$'}HOME/.cache/horus/codex.ready"
-          return 1
-        }
-        printf 'ready:%s\n' "${'$'}codex_identity" > "${'$'}HOME/.cache/horus/codex.ready.tmp" &&
-          mv -f "${'$'}HOME/.cache/horus/codex.ready.tmp" "${'$'}HOME/.cache/horus/codex.ready"
-      }
-      restore_codex_package() {
-        codex_package="${'$'}HOME/.local/lib/node_modules/@openai/codex"
-        codex_previous="${'$'}HOME/.local/lib/node_modules/@openai/.codex.previous"
-        if [ ! -e "${'$'}codex_package" ] && [ -d "${'$'}codex_previous" ]; then
-          mv "${'$'}codex_previous" "${'$'}codex_package" || return 1
-        fi
-      }
-      stage_codex_package() (
-        codex_stage="${'$'}HOME/.local/.codex-stage"
-        rm -rf "${'$'}codex_stage" || exit 1
-        mkdir -p "${'$'}codex_stage" || exit 1
-        trap 'rm -rf "${'$'}codex_stage"' EXIT
-        npm install --global --force --prefix "${'$'}codex_stage" --include=optional --no-package-lock --no-audit --no-fund --no-progress --loglevel=error @openai/codex || exit 1
-        codex_entry="${'$'}codex_stage/lib/node_modules/@openai/codex/bin/codex.js"
-        # Required recovery installs cannot reuse a top-level alias from an
-        # earlier wrapper. Move the exact alias inside the staged wrapper.
-        if ! codex_metadata_valid; then
-          codex_spec=${'$'}(/usr/bin/node --input-type=commonjs -e '
-            const p = require(process.argv[1]);
-            const spec = p.optionalDependencies && p.optionalDependencies["@openai/codex-linux-arm64"];
-            if (!spec || spec !== "npm:@openai/codex@" + p.version + "-linux-arm64") process.exit(1);
-            console.log("@openai/codex-linux-arm64@" + spec);
-          ' "${'$'}{codex_entry%/bin/codex.js}/package.json") || exit 1
-          rm -rf "${'$'}{codex_entry%/bin/codex.js}/node_modules/@openai/codex-linux-arm64" "${'$'}codex_stage/lib/node_modules/@openai/codex-linux-arm64" || exit 1
-          npm install --global --force --prefix "${'$'}codex_stage" --include=optional --no-package-lock --no-audit --no-fund --no-progress --loglevel=error "${'$'}codex_spec" || exit 1
-        fi
-        codex_native_path >/dev/null || exit 1
-        if [ "${'$'}codex_platform" = "${'$'}codex_stage/lib/node_modules/@openai/codex-linux-arm64" ]; then
-          mkdir -p "${'$'}{codex_entry%/bin/codex.js}/node_modules/@openai" &&
-            mv "${'$'}codex_platform" "${'$'}{codex_entry%/bin/codex.js}/node_modules/@openai/codex-linux-arm64" || exit 1
-        fi
-        chmod u+rx "${'$'}codex_entry" || exit 1
-        codex_metadata_valid && codex_works && codex_stamp >/dev/null || exit 1
-        codex_package="${'$'}HOME/.local/lib/node_modules/@openai/codex"
-        codex_previous="${'$'}HOME/.local/lib/node_modules/@openai/.codex.previous"
-        mkdir -p "${'$'}{codex_package%/codex}" || exit 1
-        rm -rf "${'$'}codex_previous" || exit 1
-        # The durable backup also covers SIGKILL/power loss between renames.
-        # Keep it after success; running sessions may still use its payload.
-        if [ -e "${'$'}codex_package" ]; then mv "${'$'}codex_package" "${'$'}codex_previous" || exit 1; fi
-        trap 'restore_codex_package; rm -rf "${'$'}codex_stage"' EXIT
-        trap 'exit 1' HUP INT TERM
-        mv "${'$'}{codex_entry%/bin/codex.js}" "${'$'}codex_package" || exit 1
-        codex_entry="${'$'}codex_package/bin/codex.js"
-        if ! mark_codex_ready; then
-          rm -rf "${'$'}codex_package"
-          restore_codex_package
-          exit 1
-        fi
-      )
-      # The backup outlives its install so sessions started from it keep
-      # running. Once a later check finds the new package stamped, drop it.
-      prune_codex_backup() (
-        exec 8>"${'$'}HOME/.cache/horus/codex-install.lock"
-        flock -n 8 || exit 0
-        if codex_stamped; then rm -rf "${'$'}HOME/.local/lib/node_modules/@openai/.codex.previous"; fi
-      )
-      install_codex_package() (
-        mkdir -p "${'$'}HOME/.cache/horus" || exit 1
-        # App provisioning and SSH share this lock, including crash recovery.
-        exec 8>"${'$'}HOME/.cache/horus/codex-install.lock"
-        flock 8 || exit 1
-        restore_codex_package || exit 1
-        if codex_stamped; then exit 0; fi
-        if codex_metadata_valid; then
-          codex_status=0
-          codex_works || codex_status=${'$'}?
-          if [ "${'$'}codex_status" = 0 ]; then mark_codex_ready; exit ${'$'}?; fi
-          case "${'$'}codex_status" in
-            124|137)
-              printf '%s\n' 'Codex readiness check timed out; the installed package was preserved. Retry when the device is less busy.' >&2
-              exit "${'$'}codex_status" ;;
-          esac
-        fi
-        if ! stage_codex_package; then
-          printf '%s\n' 'Codex recovery failed; the previous package was preserved. Check connectivity/free storage and retry.' >&2
-          exit 1
-        fi
-      )
     """.trimIndent()
     private val TOOLCHAIN_PROVISION_SCRIPT = """
       set -eu
@@ -1829,57 +1740,6 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
       # as a percentage when the expected size is known.
       download_kb() {
         du -sk "${'$'}@" 2>/dev/null | awk '{ total += ${'$'}1 } END { print total + 0 }'
-      }
-      # Size of the Claude Code binary install.sh is about to fetch, from the
-      # same manifest it reads. Prints nothing when the manifest is unreachable.
-      claude_download_kb() {
-        claude_base=https://downloads.claude.ai/claude-code-releases
-        claude_arch=${'$'}(uname -m)
-        if [ "${'$'}claude_arch" = aarch64 ]; then claude_arch=arm64; fi
-        # install.sh fetches the musl build on Alpine and the glibc one elsewhere.
-        claude_libc=
-        if [ -e /lib/ld-musl-aarch64.so.1 ] || [ -e /lib/ld-musl-x86_64.so.1 ]; then claude_libc=-musl; fi
-        claude_version=${'$'}(curl --connect-timeout 15 --max-time 30 -fsSL "${'$'}claude_base/latest" 2>/dev/null) || return 0
-        curl --connect-timeout 15 --max-time 30 -fsSL "${'$'}claude_base/${'$'}claude_version/manifest.json" 2>/dev/null |
-          tr -d ' \n' |
-          sed -n "s/.*\"linux-${'$'}claude_arch${'$'}claude_libc\":{[^{}]*\"size\":\([0-9]*\).*/\1/p" |
-          awk '${'$'}1 > 0 { printf "%d\n", (${'$'}1 + 1023) / 1024 }' || true
-      }
-      # Compressed size of every tarball `npm install <package>` downloads:
-      # the package plus the optional platform packages npm keeps on this
-      # os/cpu/libc. Prints nothing when the registry does not say.
-      npm_download_kb() {
-        node -e '
-          const registry = (process.env.npm_config_registry || "https://registry.npmjs.org").replace(/\/+${'$'}/, "");
-          const libc = process.report.getReport().header.glibcVersionRuntime ? "glibc" : "musl";
-          const fits = (list, value) => !list || list.length === 0 || list.includes(value) ||
-            (list.every(entry => entry.startsWith("!")) && !list.includes("!" + value));
-          const timeout = () => AbortSignal.timeout(15000);
-          const manifest = async (name, version) => {
-            const response = await fetch(registry + "/" + name.replace("/", "%2f") + "/" + version, {signal: timeout()});
-            if (!response.ok) throw new Error("manifest " + response.status);
-            return response.json();
-          };
-          const tarballBytes = async url => {
-            const response = await fetch(url, {headers: {Range: "bytes=0-0"}, signal: timeout()});
-            const total = /\/(\d+)${'$'}/.exec(response.headers.get("content-range") || "");
-            await response.body?.cancel();
-            if (!total) throw new Error("no size for " + url);
-            return Number(total[1]);
-          };
-          (async () => {
-            const root = await manifest(process.argv[1], "latest");
-            const optional = await Promise.all(Object.entries(root.optionalDependencies || {}).map(([alias, spec]) => {
-              if (!spec.startsWith("npm:")) return manifest(alias, spec);
-              const at = spec.lastIndexOf("@");
-              return manifest(spec.slice(4, at), spec.slice(at + 1));
-            }));
-            const kept = [root, ...optional.filter(doc =>
-              fits(doc.os, process.platform) && fits(doc.cpu, process.arch) && fits(doc.libc, libc))];
-            const sizes = await Promise.all(kept.map(doc => tarballBytes(doc.dist.tarball)));
-            console.log(Math.ceil(sizes.reduce((sum, size) => sum + size, 0) / 1024));
-          })().catch(() => {});
-        ' "${'$'}1" 2>/dev/null || true
       }
       watch_download() {
         watch_label=${'$'}1
@@ -1950,10 +1810,14 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
           fi
         fi
       elif [ "${'$'}target" = claude ]; then
-        if ! command -v zsh >/dev/null 2>&1 || ! command -v bash >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1 || [ ! -f /root/.cache/horus/claude.ready ]; then
+        claude_dependencies() {
+          command -v zsh >/dev/null 2>&1 && command -v bash >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 &&
+            { [ "${'$'}horus_pkg" != apk ] || { [ -e /usr/lib/libgcc_s.so.1 ] && [ -e /usr/lib/libstdc++.so.6 ]; }; }
+        }
+        if ! claude_dependencies; then
           mark_provision_stage apk
           if ! pkg_install /root/.cache/horus/alpine-bootstrap.log ${'$'}pkgs_claude; then
-            if ! command -v zsh >/dev/null 2>&1 || ! zsh -fc ':' >/dev/null 2>&1 || ! command -v bash >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+            if ! claude_dependencies || ! zsh -fc ':' >/dev/null 2>&1; then
               mark_provision_stage apk_failed
               exit 21
             fi
@@ -1973,7 +1837,7 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
         # Also replaces the npm 9 that pre-release Debian builds installed with apt.
         if [ "${'$'}horus_pkg" = apt ] && ! has_upstream_npm; then
           mark_provision_stage apk
-          if ! install_upstream_npm >>/root/.cache/horus/alpine-bootstrap.log 2>&1; then
+          if ! run_logged /root/.cache/horus/alpine-bootstrap.log install_upstream_npm; then
             mark_provision_stage apk_failed
             exit 21
           fi
@@ -1996,183 +1860,18 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
       fi
       mark_provision_stage base_ready
 
-      target_marker=/root/.cache/horus/${'$'}target.ready
-      if [ "${'$'}target" = claude ] && { [ ! -f "${'$'}target_marker" ] || [ ! -x /root/.local/bin/claude ]; }; then
-        mark_provision_stage claude
-        install_claude() {
-          rm -f /root/.local/bin/claude /root/.cache/horus/claude-install.sh
-          curl --connect-timeout 15 --max-time 300 -fsSL https://claude.ai/install.sh -o /root/.cache/horus/claude-install.sh || return 1
-          # Where claude.ai is blocked it can answer with a web page, and
-          # bash would print its HTML as errors.
-          if [ "${'$'}(head -c 2 /root/.cache/horus/claude-install.sh)" != '#!' ]; then
-            printf '%s\n' "$CLAUDE_INSTALLER_NOT_SCRIPT" >&2
-            return 1
+      case "${'$'}target" in
+        claude|codex|opencode)
+          mark_provision_stage "${'$'}target"
+${HarnessInstall.SCRIPT.prependIndent("      ")}
+          agent_name_and_version "${'$'}target"
+          if ! run_downloading "${'$'}agent_name" "${'$'}(agent_download_kb)" "${'$'}HOME/.npm ${'$'}agent_store/.stage" \
+            "/root/.cache/horus/${'$'}target-install.log" ensure_agent reuse; then
+            mark_provision_stage "${'$'}{target}_failed"
+            exit "${'$'}agent_failure_code"
           fi
-          bash /root/.cache/horus/claude-install.sh
-          test -x /root/.local/bin/claude
-        }
-        if ! run_downloading 'Claude Code' "${'$'}(claude_download_kb)" /root/.claude/downloads /root/.cache/horus/claude-install.log install_claude; then
-          mark_provision_stage claude_failed
-          exit 22
-        fi
-      fi
-      $CODEX_INSTALL_SCRIPT
-      if [ "${'$'}target" = codex ] && codex_stamped; then
-        prune_codex_backup || true
-      elif [ "${'$'}target" = codex ]; then
-        mark_provision_stage codex
-        if ! run_downloading Codex "${'$'}(npm_download_kb @openai/codex)" /root/.npm /root/.cache/horus/codex-install.log install_codex_package; then
-          mark_provision_stage codex_failed
-          exit 23
-        fi
-      fi
-      opencode_entry=/root/.local/lib/node_modules/opencode-ai/bin/opencode
-      if [ ! -f "${'$'}opencode_entry" ]; then
-        opencode_entry=/root/.local/lib/node_modules/opencode-ai/bin/opencode.exe
-      fi
-      opencode_payload_valid=false
-      opencode_payload_stamp=
-      if [ "${'$'}target" = opencode ] && [ -f "${'$'}opencode_entry" ]; then
-        if [ ! -x "${'$'}opencode_entry" ]; then chmod u+rx "${'$'}opencode_entry" || true; fi
-        if [ -x "${'$'}opencode_entry" ]; then
-          opencode_payload_stamp=${'$'}(stat -L -c '%s:%Y:%i:%d' "${'$'}opencode_entry" 2>/dev/null || true)
-          if [ -n "${'$'}opencode_payload_stamp" ] && [ "${'$'}(cat "${'$'}target_marker" 2>/dev/null || true)" = "ready:${'$'}opencode_payload_stamp" ]; then
-            # The ready stamp records the payload already validated after
-            # install. Avoid starting a second OpenCode process on every tap.
-            opencode_payload_valid=true
-          elif "${'$'}opencode_entry" --version >/dev/null 2>&1; then
-            opencode_payload_valid=true
-          fi
-        fi
-      fi
-      # A payload that answers --version only needs a fresh stamp (written
-      # below), so a missing marker never removes a working OpenCode offline.
-      if [ "${'$'}target" = opencode ] && [ "${'$'}opencode_payload_valid" != true ]; then
-        mark_provision_stage opencode
-        # npm/postinstall can retain an existing corrupted selected binary.
-        # Remove only the replaceable package, preserving ~/.config/opencode.
-        rm -f "${'$'}target_marker"
-        if ! rm -rf /root/.local/lib/node_modules/opencode-ai; then
-          mark_provision_stage opencode_failed
-          exit 24
-        fi
-        if ! run_downloading OpenCode "${'$'}(npm_download_kb opencode-ai)" /root/.npm /root/.cache/horus/opencode-install.log npm install --global --force --prefix /root/.local --no-package-lock --no-audit --no-fund --no-progress --loglevel=error opencode-ai; then
-          mark_provision_stage opencode_failed
-          exit 24
-        fi
-        opencode_entry=/root/.local/lib/node_modules/opencode-ai/bin/opencode
-        if [ ! -f "${'$'}opencode_entry" ]; then
-          opencode_entry=/root/.local/lib/node_modules/opencode-ai/bin/opencode.exe
-        fi
-        if ! { test -f "${'$'}opencode_entry" && { [ -x "${'$'}opencode_entry" ] || chmod u+rx "${'$'}opencode_entry"; } && "${'$'}opencode_entry" --version >/dev/null; }; then
-          mark_provision_stage opencode_failed
-          exit 24
-        fi
-        opencode_payload_stamp=${'$'}(stat -L -c '%s:%Y:%i:%d' "${'$'}opencode_entry" 2>/dev/null || true)
-        opencode_payload_valid=true
-      fi
-
-      if [ "${'$'}target" != shell ] && [ "${'$'}target" != github ]; then
-        # npm's global bin links are not consistent across Alpine/PRoot and
-        # published entrypoints can lose their execute bit. Rebuild only the
-        # launcher requested by this first app launch.
-        mark_provision_stage normalize
-        if [ "${'$'}target" = claude ]; then
-          if ! {
-            claude_launcher=/root/.local/bin/claude
-            if [ -L "${'$'}claude_launcher" ]; then
-              claude_target="${'$'}(readlink -f "${'$'}claude_launcher" 2>/dev/null || true)"
-              case "${'$'}claude_target" in
-                /root/*)
-                  claude_relative="${'$'}{claude_target#/root/}"
-                  rm -f "${'$'}claude_launcher"
-                  cat > "${'$'}claude_launcher" <<EOF
-#!/bin/sh
-exec "\${'$'}HOME/${'$'}claude_relative" "\${'$'}@"
-EOF
-                  ;;
-                /*)
-                  rm -f "${'$'}claude_launcher"
-                  cat > "${'$'}claude_launcher" <<EOF
-#!/bin/sh
-exec "${'$'}claude_target" "\${'$'}@"
-EOF
-                  ;;
-                *)
-                  exit 25
-                  ;;
-              esac
-            fi
-            test ! -L "${'$'}claude_launcher"
-            if [ ! -x /root/.local/bin/claude ]; then chmod u+rx /root/.local/bin/claude; fi
-            test -x /root/.local/bin/claude
-          }; then
-            mark_provision_stage normalize_failed
-            exit 25
-          fi
-        elif [ "${'$'}target" = codex ]; then
-          if ! {
-            codex_entry=/root/.local/lib/node_modules/@openai/codex/bin/codex.js
-            if [ ! -x "${'$'}codex_entry" ]; then chmod u+rx "${'$'}codex_entry"; fi
-            test "${'$'}(head -n 1 "${'$'}codex_entry" 2>/dev/null || true)" = '#!/usr/bin/env node'
-            codex_launcher=/root/.local/bin/codex
-            # Exec the native arm64 musl binary directly when present so Debian's
-            # Node 20 (which lacks process.execve) does not stay resident (~40 MB).
-            codex_expected="${'$'}(cat <<'CODEX_LAUNCHER'
-#!/bin/sh
-codex_root="${'$'}HOME/.local/lib/node_modules/@openai/codex"
-for candidate in \
-  "${'$'}codex_root/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex" \
-  "${'$'}codex_root/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/codex/codex" \
-  "${'$'}HOME/.local/lib/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex" \
-  "${'$'}HOME/.local/lib/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/codex/codex" \
-  "${'$'}codex_root/vendor/aarch64-unknown-linux-musl/bin/codex" \
-  "${'$'}codex_root/vendor/aarch64-unknown-linux-musl/codex/codex"; do
-  if [ -x "${'$'}candidate" ]; then
-    export CODEX_MANAGED_BY_NPM=1
-    export CODEX_MANAGED_PACKAGE_ROOT="${'$'}codex_root"
-    exec "${'$'}candidate" "${'$'}@"
-  fi
-done
-exec /usr/bin/node "${'$'}codex_root/bin/codex.js" "${'$'}@"
-CODEX_LAUNCHER
-)"
-            if [ ! -f "${'$'}codex_launcher" ] || [ -L "${'$'}codex_launcher" ] || [ ! -x "${'$'}codex_launcher" ] || [ "${'$'}(cat "${'$'}codex_launcher" 2>/dev/null || true)" != "${'$'}codex_expected" ]; then
-              rm -f "${'$'}codex_launcher"
-              printf '%s\n' "${'$'}codex_expected" > "${'$'}codex_launcher"
-              chmod u+rx "${'$'}codex_launcher"
-            fi
-          }; then
-            mark_provision_stage normalize_failed
-            exit 25
-          fi
-        else
-          if ! {
-            opencode_entry=/root/.local/lib/node_modules/opencode-ai/bin/opencode
-            if [ ! -f "${'$'}opencode_entry" ]; then
-              opencode_entry=/root/.local/lib/node_modules/opencode-ai/bin/opencode.exe
-            fi
-            test -f "${'$'}opencode_entry"
-            test -x "${'$'}opencode_entry"
-            opencode_relative="${'$'}{opencode_entry#/root/}"
-            opencode_launcher=/root/.local/bin/opencode
-            opencode_expected=${'$'}(printf '#!/bin/sh\nexec "${'$'}HOME/%s" "${'$'}@"\n' "${'$'}opencode_relative")
-            if [ ! -f "${'$'}opencode_launcher" ] || [ -L "${'$'}opencode_launcher" ] || [ ! -x "${'$'}opencode_launcher" ] || [ "${'$'}(cat "${'$'}opencode_launcher" 2>/dev/null || true)" != "${'$'}opencode_expected" ]; then
-              rm -f "${'$'}opencode_launcher"
-              # OpenCode's postinstall selects a native Linux binary named
-              # opencode.exe on Alpine; it must not be passed to Node.
-              cat > "${'$'}opencode_launcher" <<EOF
-#!/bin/sh
-exec "\${'$'}HOME/${'$'}opencode_relative" "\${'$'}@"
-EOF
-              chmod u+rx "${'$'}opencode_launcher"
-            fi
-          }; then
-            mark_provision_stage normalize_failed
-            exit 25
-          fi
-        fi
-      fi
+          ;;
+      esac
 
       mark_provision_stage verify
       if [ "${'$'}target" = shell ]; then
@@ -2185,26 +1884,36 @@ EOF
         test -e /lib/ld-linux-aarch64.so.1
       elif [ "${'$'}target" = github ]; then
         test -x /bin/gh || test -x /usr/bin/gh
-      elif [ "${'$'}target" = claude ]; then
-        test -x /root/.local/bin/claude
-      elif [ "${'$'}target" = codex ]; then
-        if ! codex_stamped; then
-          mark_provision_stage codex_failed
-          exit 23
-        fi
+        printf '%s\n' ready > /root/.cache/horus/github.ready
       else
-        test -x /root/.local/bin/opencode
-      fi
-      if [ "${'$'}target" = opencode ] && [ -n "${'$'}opencode_payload_stamp" ]; then
-        printf 'ready:%s\n' "${'$'}opencode_payload_stamp" > "${'$'}target_marker"
-      elif [ "${'$'}target" = codex ]; then
-        : # install_codex_package already recorded validated readiness atomically.
-      elif [ "${'$'}target" != shell ]; then
-        printf '%s\n' ready > "${'$'}target_marker"
+        agent_version=${'$'}(validated_agent_version "${'$'}agent_launcher") || exit "${'$'}agent_failure_code"
+        printf 'HORUS_AGENT_VERSION=%s\n' "${'$'}agent_version"
       fi
       mark_provision_stage ready
       printf '%s\n\033[1A\033[2K' HORUS_TOOLCHAIN_READY
     """.trimIndent()
+    // Debian's util-linux setpriv switches IDs without PAM. PRoot clears
+    // supplementary groups in the guest's emulated credentials.
+    internal val DEBIAN_USER_SWITCH_SCRIPT = """
+      horus_drop_privileges() {
+        target_uid="${'$'}1"
+        target_gid="${'$'}2"
+        shift 2
+        exec setpriv --reuid="${'$'}target_uid" --regid="${'$'}target_gid" --clear-groups -- /bin/sh -c '
+          expected_uid="${'$'}1"
+          expected_gid="${'$'}2"
+          shift 2
+          if [ "${'$'}(id -u)" != "${'$'}expected_uid" ] || [ "${'$'}(id -ru)" != "${'$'}expected_uid" ] ||
+             [ "${'$'}(id -g)" != "${'$'}expected_gid" ] || [ "${'$'}(id -rg)" != "${'$'}expected_gid" ] ||
+             [ "${'$'}(id -G)" != "${'$'}expected_gid" ]; then
+            printf "%s\\n" "Horus could not switch to the requested Linux user." >&2
+            exit 126
+          fi
+          exec "${'$'}@"
+        ' horus-user-switch "${'$'}target_uid" "${'$'}target_gid" "${'$'}@"
+      }
+    """.trimIndent()
+
     private val TOOLCHAIN_SESSION_SCRIPT = """
       set -eu
       session_username="${'$'}1"
@@ -2219,6 +1928,10 @@ EOF
         $TOOLCHAIN_PROVISION_SCRIPT
       else
         $APK_MIRROR_SCRIPT
+        if [ -n "${'$'}{HORUS_INSTALLED_AGENT_VERSION:-}" ]; then
+          printf 'HORUS_AGENT_VERSION=%s\n' "${'$'}HORUS_INSTALLED_AGENT_VERSION"
+          unset HORUS_INSTALLED_AGENT_VERSION
+        fi
         printf '%s\n\033[1A\033[2K' HORUS_TOOLCHAIN_READY
       fi
       # The install log has done its job; start the app on a clean screen
@@ -2228,6 +1941,7 @@ EOF
       # cursor-up + erase-line keeps them off the user's screen.
       printf '%s\n\033[1A\033[2K' "HORUS_INSTALL_HANDOFF=${'$'}session_username"
       if [ "${'$'}session_username" = root ]; then
+        printf '%s\n\033[1A\033[2K' HORUS_AGENT_SESSION_STARTED
         exec /bin/sh -c "${'$'}session_command"
       fi
       chown "${'$'}session_uid:${'$'}session_gid" /root "/home/${'$'}session_username"
@@ -2261,14 +1975,14 @@ EOF
           export npm_config_prefix="${'$'}HOME/.local"
         fi
         unset HORUS_BOOTSTRAP
+        printf "%s\n\033[1A\033[2K" HORUS_AGENT_SESSION_STARTED
         exec /bin/sh -c "${'$'}HORUS_SESSION_COMMAND"
       '
       if [ -x /bin/busybox ]; then
         exec /bin/busybox su -p -c "${'$'}user_script" "${'$'}session_username"
       fi
-      # Debian has no BusyBox; util-linux setpriv changes ids without PAM,
-      # which PRoot's emulated root cannot satisfy.
-      exec setpriv --reuid="${'$'}session_uid" --regid="${'$'}session_gid" --clear-groups -- /bin/sh -c "${'$'}user_script"
+${DEBIAN_USER_SWITCH_SCRIPT.prependIndent("      ")}
+      horus_drop_privileges "${'$'}session_uid" "${'$'}session_gid" /bin/sh -c "${'$'}user_script"
     """.trimIndent()
     /**
      * `/usr/local/lib/horus/install-agent`: runs the app's own install of an
@@ -2280,22 +1994,34 @@ EOF
       set -u
       tool="${'$'}1"
       shift
-      launcher="${'$'}HOME/.local/bin/${'$'}tool"
-      cache="${'$'}HOME/.cache/horus"
-      case "${'$'}tool" in
-        claude) name="Claude Code" ;;
-        codex) name="Codex" ;;
-        opencode) name="OpenCode" ;;
-        *) printf 'horus: unknown agent %s\n' "${'$'}tool" >&2; exit 2 ;;
+      case "${'$'}tool" in claude|codex|opencode) ;; *) printf 'horus: unknown agent %s\n' "${'$'}tool" >&2; exit 2 ;; esac
+      agent_action=reuse
+      case "${'$'}{1:-}" in
+        --horus-rollback) agent_action=rollback ;;
+        --horus-reinstall) agent_action=reinstall ;;
       esac
-      # Prefer the app's own install, run in its harness home, so SSH shares
-      # the app's login, settings, and trusted folders.
-      app_home=${'$'}(sed -n "s#^${'$'}tool=##p" $GUEST_AGENT_HOMES_PATH 2>/dev/null)
-      if [ -n "${'$'}app_home" ] && [ -x "${'$'}app_home/.local/bin/${'$'}tool" ]; then
+      # Profile and SSH sessions can use mounted harness homes. A dedicated
+      # harness UID uses only its own home for maintenance.
+      app_home=
+      case "${'$'}(id -u)" in
+        ${TerminalHarnessUsers.forTarget("claude", GUEST_ROOT_USER)?.uid}) own_tool=claude ;;
+        ${TerminalHarnessUsers.forTarget("codex", GUEST_ROOT_USER)?.uid}) own_tool=codex ;;
+        ${TerminalHarnessUsers.forTarget("opencode", GUEST_ROOT_USER)?.uid}) own_tool=opencode ;;
+        *)
+          own_tool=${'$'}tool
+          app_home=${'$'}(sed -n "s#^${'$'}tool=##p" $GUEST_AGENT_HOMES_PATH 2>/dev/null)
+          ;;
+      esac
+      if [ "${'$'}own_tool" != "${'$'}tool" ]; then
+        printf 'Use the profile shell to manage %s.\n' "${'$'}tool" >&2
+        exit 2
+      fi
+      if [ -n "${'$'}app_home" ] &&
+        { [ -x "${'$'}app_home/.local/bin/${'$'}tool" ] ||
+          { [ "${'$'}agent_action" != reuse ] && [ -d "${'$'}app_home/.local" ]; }; }; then
         export HOME="${'$'}app_home" XDG_CONFIG_HOME="${'$'}app_home/.config" XDG_DATA_HOME="${'$'}app_home/.local/share" XDG_CACHE_HOME="${'$'}app_home/.cache"
         export PATH="${'$'}app_home/.local/bin:${'$'}PATH"
         if [ "${'$'}tool" = codex ]; then export NPM_CONFIG_PREFIX="${'$'}app_home/.local" npm_config_prefix="${'$'}app_home/.local"; fi
-        exec "${'$'}app_home/.local/bin/${'$'}tool" "${'$'}@"
       fi
       # On Debian the user cannot run apt; Horus's app tiles install the
       # system packages as root, and these need only what is already there.
@@ -2310,65 +2036,29 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
           true
         fi
       }
-      install_claude() {
-        system_packages bash curl ca-certificates git libgcc libstdc++ &&
-          curl --connect-timeout 15 --max-time 300 -fsSL https://claude.ai/install.sh -o "${'$'}cache/claude-install.sh" &&
-          { [ "${'$'}(head -c 2 "${'$'}cache/claude-install.sh")" = '#!' ] || { printf '%s\n' "$CLAUDE_INSTALLER_NOT_SCRIPT" >&2; false; }; } &&
-          bash "${'$'}cache/claude-install.sh"
-      }
-      # Debian's Node.js comes from the app tile's root provisioning. Say so
-      # rather than blaming the connection.
-      node_packages() {
-        if test -x /usr/bin/node && command -v npm >/dev/null 2>&1; then return 0; fi
-        system_packages bash ca-certificates git nodejs npm libgcc libstdc++ || return 1
-        if test -x /usr/bin/node && command -v npm >/dev/null 2>&1; then return 0; fi
-        printf '%s needs Node.js, which an SSH login cannot install here. Open %s once in the Horus app, then try again.\n' "${'$'}name" "${'$'}name" >&2
-        exit 1
-      }
-      install_npm_agent() {
-        node_packages &&
-          npm install --global --force --prefix "${'$'}HOME/.local" --no-package-lock --no-audit --no-fund --no-progress --loglevel=error "${'$'}1"
-      }
-      # npm's bin links lose their execute bit under PRoot; launch the entry
-      # points through small scripts instead, as the app does.
-      write_launcher() {
-        rm -f "${'$'}launcher" &&
-          printf '#!/bin/sh\nexec %s "%s" "$@"\n' "${'$'}1" "${'$'}2" > "${'$'}launcher" &&
-          chmod 755 "${'$'}launcher"
-      }
-${CODEX_INSTALL_SCRIPT.prependIndent("      ")}
-      install_codex() {
-        node_packages && install_codex_package && write_launcher /usr/bin/node '${'$'}HOME/.local/lib/node_modules/@openai/codex/bin/codex.js'
-      }
-      install_opencode() {
-        install_npm_agent opencode-ai || return 1
-        # The package may pick a native binary named opencode.exe (it does on Alpine).
-        entry="${'$'}HOME/.local/lib/node_modules/opencode-ai/bin/opencode"
-        [ -f "${'$'}entry" ] || entry="${'$'}entry.exe"
-        test -f "${'$'}entry" && chmod u+rx "${'$'}entry" && write_launcher '' "${'$'}entry"
-      }
-      agent_ready() {
-        test -x "${'$'}launcher" && { [ "${'$'}tool" != codex ] || codex_stamped; }
-      }
-      if ! agent_ready; then
-        mkdir -p "${'$'}HOME/.local/bin" "${'$'}cache"
-        # Two sessions typing the same command install it once.
-        exec 9>"${'$'}cache/${'$'}tool-launch.lock"
-        flock 9
-        if ! agent_ready; then
-          printf '%s is not installed yet. Installing it now (first run only, needs internet)...\n' "${'$'}name" >&2
-          if ! "install_${'$'}tool" >&2 || [ ! -x "${'$'}launcher" ]; then
-            printf 'Could not install %s. Check the internet connection and try again.\n' "${'$'}name" >&2
-            exit 127
+      prepare_agent_packages() {
+        if [ "${'$'}tool" = claude ]; then
+          if ! command -v curl >/dev/null 2>&1 ||
+            { [ -e /etc/alpine-release ] && { [ ! -e /usr/lib/libgcc_s.so.1 ] || [ ! -e /usr/lib/libstdc++.so.6 ]; }; }; then
+            system_packages curl ca-certificates libgcc libstdc++
           fi
-          printf '%s is installed.\n' "${'$'}name" >&2
+        else
+          command -v npm >/dev/null 2>&1 || system_packages nodejs npm ca-certificates libgcc libstdc++
+          if ! command -v npm >/dev/null 2>&1; then
+            printf '%s needs npm. Open %s once in the Horus app, then try again.\n' "${'$'}agent_name" "${'$'}agent_name" >&2
+            return 1
+          fi
         fi
-        exec 9>&-
+      }
+${HarnessInstall.SCRIPT.prependIndent("      ")}
+      agent_name_and_version "${'$'}tool"
+      if ! ensure_agent "${'$'}agent_action" >&2; then
+        printf 'Could not prepare %s.\n' "${'$'}agent_name" >&2
+        exit 127
       fi
-      exec "${'$'}launcher" "${'$'}@"
+      if [ "${'$'}agent_action" = reuse ]; then exec "${'$'}agent_launcher" "${'$'}@"; fi
+      printf '%s %s\n' "${'$'}agent_name" "${'$'}(validated_agent_version "${'$'}agent_launcher")"
     """.trimIndent()
-    // The embedded Codex script supplies its own indent, including its first
-    // line, so the outer trimIndent() keeps heredoc terminators at column zero.
     private val REMOTE_ACCESS_SCRIPT = """
       set -eu
       user="${'$'}1"
@@ -2483,20 +2173,9 @@ ${AGENT_INSTALLER_SCRIPT.prependIndent("      ")}
         chmod 755 "${'$'}stub.tmp"
         mv -f "${'$'}stub.tmp" "${'$'}stub"
       done
-      # Claude turns cross-session messaging off (with a warning) when it
-      # cannot find a uid map, which Android kernels lack; the app passes an
-      # explicit socket. Do the same for interactive SSH logins only.
       mkdir -p /etc/zsh/zshrc.d
       cat > /etc/zsh/zshrc.d/horus-ssh.zsh.tmp <<'HORUS_ZSH'
 ${ZSH_EXIT_SCRIPT.prependIndent("      ")}
-      if [[ -n "${'$'}{SSH_CONNECTION-}" ]]; then
-        claude() {
-          case " ${'$'}* " in
-            *" --messaging-socket-path"*) command claude "${'$'}@" ;;
-            *) command claude --messaging-socket-path "/tmp/claude-messaging-${'$'}(id -u)/${'$'}${'$'}-${'$'}RANDOM.sock" "${'$'}@" ;;
-          esac
-        }
-      fi
       HORUS_ZSH
       mv -f /etc/zsh/zshrc.d/horus-ssh.zsh.tmp /etc/zsh/zshrc.d/horus-ssh.zsh
       # Debian's zsh reads only /etc/zsh/zshrc, not zshrc.d; load it there.
@@ -2510,10 +2189,6 @@ ${ZSH_EXIT_SCRIPT.prependIndent("      ")}
         rm -f /run/horus-sudo/helper.log
         /usr/bin/python3 $GUEST_ROOT_HELPER_PATH /run/horus-sudo/ssh "${'$'}uid" </dev/null >/dev/null 2>>/run/horus-sudo/helper-errors.log &
       fi
-      stage serving
-      # Everything below execs in place, so this pid becomes dropbear's; the
-      # app kills it and its sessions on stop (PRoot does not take them down).
-      printf 'HORUS_REMOTE_PID=%s\n' "${'$'}${'$'}"
       export HORUS_REMOTE_PORT="${'$'}port" HORUS_REMOTE_HOSTKEY="${'$'}hostkey"
       # dropbear runs as the profile user, so that is the only account it can
       # log in. -s/-w: keys only, never root. Bound to loopback, so computers
@@ -2521,11 +2196,18 @@ ${ZSH_EXIT_SCRIPT.prependIndent("      ")}
       # dropbear re-execs itself per connection with fexecve(), which PRoot
       # cannot follow. It skips that when it cannot open argv[0], so start it
       # by bare name from / and let each connection run in the forked child.
-      dropbear_script='cd / && PATH=/usr/sbin:/usr/bin:/sbin:/bin exec dropbear -F -E -s -w -K 30 -p "127.0.0.1:${'$'}HORUS_REMOTE_PORT" -r "${'$'}HORUS_REMOTE_HOSTKEY" -P "${'$'}HOME/.cache/horus/dropbear.pid"'
+      dropbear_script='
+        cd / || exit
+        # This shell becomes dropbear, which the app stops along with its sessions.
+        printf "HORUS_REMOTE_PID=%s\n" "${'$'}${'$'}"
+        printf "%s\n" HORUS_REMOTE_STAGE=serving
+        PATH=/usr/sbin:/usr/bin:/sbin:/bin exec dropbear -F -E -s -w -K 30 -p "127.0.0.1:${'$'}HORUS_REMOTE_PORT" -r "${'$'}HORUS_REMOTE_HOSTKEY" -P "${'$'}HOME/.cache/horus/dropbear.pid"
+      '
       if [ -x /bin/busybox ]; then
         exec /bin/busybox su -s /bin/sh -c "${'$'}dropbear_script" "${'$'}user"
       fi
-      exec setpriv --reuid="${'$'}uid" --regid="${'$'}gid" --clear-groups -- env HOME="${'$'}home" USER="${'$'}user" LOGNAME="${'$'}user" SHELL=/bin/sh /bin/sh -c "${'$'}dropbear_script"
+${DEBIAN_USER_SWITCH_SCRIPT.prependIndent("      ")}
+      horus_drop_privileges "${'$'}uid" "${'$'}gid" env HOME="${'$'}home" USER="${'$'}user" LOGNAME="${'$'}user" SHELL=/bin/sh /bin/sh -c "${'$'}dropbear_script"
     """.trimIndent()
 
     private val resolverLock = Any()

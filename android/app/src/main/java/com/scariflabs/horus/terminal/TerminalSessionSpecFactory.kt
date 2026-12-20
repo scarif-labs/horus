@@ -137,6 +137,7 @@ class TerminalSessionSpecFactory(
           workingDirectory = launch.workingDirectory,
           rows = rows,
           columns = columns,
+          toolchainDistro = toolchainTarget?.let { activeDistro() },
           countsAgainstSessionLimit = countsAgainstSessionLimit
             ?: (toolchainTarget != TerminalRuntimeContract.TOOLCHAIN_TARGET_GITHUB),
         ),

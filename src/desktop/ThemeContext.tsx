@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import {getThemeTokens, THEMES, type ThemeId, type ThemeTokens} from '../terminal/palette';
+import {HarnessMarkTintContext} from '../terminal/terminalHostContext';
 import {
   DEFAULT_DESKTOP_PREFERENCES,
   pickWallpaper as pickNativeWallpaper,
@@ -143,7 +144,11 @@ export function ThemeProvider({
     [pickWallpaper, preferences, ready, setThemeId, setWallpaperMode, updatePreferences],
   );
 
-  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+  return (
+    <ThemeContext.Provider value={value}>
+      <HarnessMarkTintContext.Provider value={value.theme.ink}>{children}</HarnessMarkTintContext.Provider>
+    </ThemeContext.Provider>
+  );
 }
 
 /** Returns the active theme tokens (safe Horus defaults even without a ThemeProvider). */

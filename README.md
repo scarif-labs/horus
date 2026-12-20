@@ -1,121 +1,63 @@
 <div align="center">
 
-<p><img src="docs/readme/banner.png" width="880" alt="Horus: the Eye of Horus above the name HORUS and the Claude Code, Codex, OpenCode, and shell marks"></p>
+<img src="docs/readme/banner.png" width="880" alt="Horus">
 
-<br>
-
-**Claude Code, Codex, and OpenCode in a real Linux terminal on your Android phone.**
+**Claude Code, Codex, and OpenCode in a Linux terminal on Android.**
 
 No root. No Termux. Open source.
 
-<a href="https://f-droid.org/packages/com.scariflabs.horus/"><img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" height="80" alt="Get it on F-Droid"></a>
-<a href="https://github.com/scarif-labs/horus/releases/latest"><img src="docs/readme/get-apk-on-github.png" height="80" alt="Get the APK on GitHub"></a>
+<a href="https://f-droid.org/packages/com.scariflabs.horus/"><img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" height="72" alt="Get it on F-Droid"></a>
+<a href="https://github.com/scarif-labs/horus/releases/latest"><img src="docs/readme/get-apk-on-github.png" height="72" alt="Get the APK on GitHub"></a>
 
-[![F-Droid](https://img.shields.io/f-droid/v/com.scariflabs.horus?label=F-Droid&color=80EB12&labelColor=0b0f0e)](https://f-droid.org/packages/com.scariflabs.horus/)
+[![F-Droid version](https://img.shields.io/f-droid/v/com.scariflabs.horus?label=F-Droid&color=80EB12&labelColor=0b0f0e)](https://f-droid.org/packages/com.scariflabs.horus/)
 [![GitHub release](https://img.shields.io/github/v/release/scarif-labs/horus?filter=v*&label=APK&color=80EB12&labelColor=0b0f0e)](https://github.com/scarif-labs/horus/releases/latest)
-[![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B%20·%20arm64-80EB12?labelColor=0b0f0e)](https://f-droid.org/packages/com.scariflabs.horus/)
+[![Android 7.0+ on ARM64](https://img.shields.io/badge/Android-7.0%2B%20·%20arm64-80EB12?labelColor=0b0f0e)](https://f-droid.org/packages/com.scariflabs.horus/)
 [![MIT license](https://img.shields.io/badge/license-MIT-80EB12?labelColor=0b0f0e)](LICENSE)
 
-[Website](https://scariflabs.com/horus) · [Docs](https://scariflabs.com/horus/docs) · [CLI](cli/README.md) · [Issues](https://github.com/scarif-labs/horus/issues) · [Discussions](https://github.com/scarif-labs/horus/discussions)
-
-<br>
-
-<img src="docs/screenshots/launcher.png" width="180" alt="Horus home screen">&nbsp;
-<img src="docs/screenshots/claude.png" width="180" alt="Claude Code running in Horus">&nbsp;
-<img src="docs/screenshots/codex.png" width="180" alt="Codex editing and testing code in Horus">&nbsp;
-<img src="docs/screenshots/ffmpeg.png" width="180" alt="ffmpeg encoding 1080p video in the Horus shell">
+[Website](https://scariflabs.com/horus) · [Beginner’s guide](https://scariflabs.com/horus/docs) · [CLI](cli/README.md) · [Issues](https://github.com/scarif-labs/horus/issues) · [Discussions](https://github.com/scarif-labs/horus/discussions)
 
 </div>
 
-<br>
+Horus runs Alpine or Debian in app storage and gives you a zsh shell, a shared project workspace, and coding agents you can open from the desktop. This README describes the 2.0 source tree. The download links lead to published builds.
 
-Horus gives your phone a full ARM64 Linux workspace (Alpine, or Debian if you
-prefer) and a proper terminal to drive it, then puts the coding agents one tap
-away. Pick Claude Code, Codex, OpenCode, or a plain zsh shell, point it at a
-project, and let it work; sessions keep running with the screen off.
+<p align="center"><img src="docs/screenshots/desktop-2.0.png" width="320" alt="Horus 2.0 desktop with device widgets, a running terminal, and the dock"></p>
 
-For the launch demo, Claude Code downloaded a film, installed ffmpeg, and cut
-a trailer, while Codex trained a neural network from scratch to 97.97% on
-MNIST. Both ran on a budget phone from 2021.
+## Install
 
-<p align="center">𓋹 &nbsp; 𓊽 &nbsp; 𓌀 &nbsp; 𓂀 &nbsp; 𓌀 &nbsp; 𓊽 &nbsp; 𓋹</p>
+1. Get Horus from [F-Droid](https://f-droid.org/packages/com.scariflabs.horus/) or [GitHub Releases](https://github.com/scarif-labs/horus/releases/latest), which mirrors the F-Droid-signed APK.
+2. On your first launch, choose Alpine or Debian and set up your local account. Horus downloads and verifies the Linux root filesystem.
+3. Open the **Bare terminal**, or choose Claude Code, Codex, or OpenCode and select a project. Each agent installs on first use. Sign in inside the agent if required.
 
-## 𓂻 Install
+You need an ARM64 (`arm64-v8a`) device running Android 7.0 or newer, and internet access for the first Linux, tool, and agent downloads.
 
-1. **Get the app** from [F-Droid](https://f-droid.org/packages/com.scariflabs.horus/),
-   or download the APK from [GitHub Releases](https://github.com/scarif-labs/horus/releases/latest).
-   Both are the same F-Droid-signed file, so you can switch between them and
-   keep your data.
-2. **Open Horus, pick Alpine or Debian, and set a password.** It downloads
-   Linux (a few MB for Alpine, about 17 MB for Debian) and sets up the
-   workspace.
-3. **Tap an agent.** It installs on first open, and you sign in to your
-   account inside the agent itself.
+## What’s new in 2.0
 
-You need an ARM64 phone on Android 7.0 or newer. New to all this? The
-[beginner's guide](https://scariflabs.com/horus/docs) starts from zero.
+- **Desktop and settings.** Launch tools from the dock, minimize and reopen windows, and return to recently used project folders. Settings bring together Linux accounts, themes, wallpapers, and memory controls. Create a project, clone a Git URL, or connect GitHub to pick one of your repositories.
+- **Terminal and keyboard.** The native terminal uses libghostty-vt. Pinch to zoom, long-press to select text, and use **Find** to search scrollback. **COPY** opens a selectable text view. Use a physical keyboard or the on-screen key bar for Esc, Tab, arrows, Ctrl, and Alt. Tap Ctrl or Alt for one key, or double-tap to lock it.
+- **Memory and session recovery.** Running sessions use a separate Android service and can stay active when you leave the desktop. Set a memory mode and the number of simultaneous sessions in Settings. Memory mode affects scrollback capacity. When memory or session slots are tight, App Nap can stop an eligible idle, minimized Claude Code or OpenCode session. Reopen its window to start a fresh process in the saved folder and continue the agent’s conversation when available.
+- **Agent installs and recovery.** New installs use pinned versions. Horus checks the downloaded executable and its version before switching launchers, and can restore a retained installation after a bad replacement. Errors such as an expired login or a folder trust refusal explain what to do next. Prefilled reports keep terminal contents off the link.
 
-## 𓋹 What you get
+<details>
+<summary>Earlier screenshots</summary>
 
-<table>
-<tr><td>
+Examples from the 1.x interface.
 
-### 𓉐 A real Linux box
-Alpine Linux in app storage, or Debian 13 (experimental) for programs that
-need glibc, checked against a pinned SHA-256 before it's unpacked. `git`,
-`curl`, `jq`, `rg`, `python3`, and Node arrive when you first need them, and
-`apk add` or `apt install` gets you the rest. You get your own user with
-`sudo`, and can add a second user on the other distro later in Settings.
+<img src="docs/screenshots/launcher.png" width="170" alt="Earlier Horus home screen">
+<img src="docs/screenshots/claude.png" width="170" alt="Claude Code in the earlier Horus terminal">
+<img src="docs/screenshots/codex.png" width="170" alt="Codex in the earlier Horus terminal">
+<img src="docs/screenshots/ffmpeg.png" width="170" alt="ffmpeg in the earlier Horus terminal">
 
-</td></tr>
-<tr><td>
+</details>
 
-### 𓁟 Agents in one tap
-Claude Code, Codex, and OpenCode each install into their own home the first
-time you open them, with the installer output right there in the terminal.
+## Linux and agent tools
 
-</td></tr>
-<tr><td>
+Agents launched from the desktop run as separate guest users with their own homes. Agents in the same Linux account share `/workspace/projects`. Horus installs common packages as needed. In the Bare terminal, use `sudo apk add` on Alpine or `sudo apt install` on Debian to add more. The app’s file browser previews project files and can copy folders to Downloads.
 
-### 𓏞 A terminal that behaves
-Native PTY and renderer with resize, Ctrl‑C, and job control. The key bar
-adds Esc, Tab, arrows, and Ctrl/Alt for everything a phone keyboard leaves
-out (tap for one key, double-tap to lock). COPY opens the screen and
-scrollback as selectable text.
+For agent repair, use a Horus shell with access to the same agent home and run `/usr/local/lib/horus/install-agent <agent> --horus-reinstall`. To return to a retained version after a bad replacement, use `--horus-rollback`. Replace `<agent>` with `claude`, `codex`, or `opencode`. The change takes effect on the next launch. Rollback switches the executable launcher and leaves project files, history, and sign-in data in place.
 
-</td></tr>
-<tr><td>
+## Use it from your computer
 
-### 𓊽 Sessions that outlive the app
-Terminals run in a foreground service in their own process. Switch apps, lock
-the phone, let Android kill the UI; the agent keeps going and notifies you
-when it's waiting on you.
-
-</td></tr>
-<tr><td>
-
-### 𓊖 Projects and GitHub
-Make a folder, clone any HTTPS or SSH URL, or pick from your GitHub repos
-after a device login in the browser. Everything lives in `/workspace/projects`,
-and a read-only file browser previews it and copies folders to Downloads.
-
-</td></tr>
-<tr><td>
-
-### 𓂀 Private by default
-No analytics, ads, crash reporting, or Google services. A password locks the
-app after 15 minutes in the background, and Horus never touches your agent
-credentials.
-
-</td></tr>
-</table>
-
-## 𓊝 Use it from your computer (optional)
-
-Horus works fully on the phone. If you also want to treat it like a small
-cloud VM, plug it in over USB and use the [`horus` CLI](cli/README.md) for
-SSH, file sync, port forwarding, and running one command on a whole drawer of
-phones:
+Optional USB access gives you SSH, file sync, and port forwarding. With Node.js, `adb`, and OpenSSH installed on your computer, enable USB debugging on the phone and run:
 
 ```sh
 npm install -g horus-cli
@@ -123,75 +65,54 @@ horus pair
 horus ssh
 ```
 
-The SSH server listens on the phone's loopback only and reaches your computer
-through `adb forward`, so nothing is exposed on Wi-Fi. Logins are key-only,
-root is refused, and pairing needs your Horus password. **Settings → Remote
-access** turns it off and lists paired computers you can revoke. The
-[CLI guide](https://scariflabs.com/horus/docs/cli) covers setup from scratch.
+Pairing requires your Horus password. SSH listens on the phone’s loopback interface and accepts keys from paired computers. You can turn remote access off or revoke a key in Settings. [CLI setup and commands](cli/README.md)
 
-## 𓇳 How it works
+## Privacy and security
 
-```
-React Native UI (App.tsx, src/)
-  │  TerminalRuntime TurboModule + TerminalCanvas / TerminalInput native views
-  ▼
-Kotlin native layer (android/app/src/main/java/com/scariflabs/horus/terminal)
-  ├─ DistroStore*            rootfs download → verify → extract → promote
-  ├─ ProotSessionLauncher    builds the PRoot command line and guest environment
-  ├─ TerminalSessionService  foreground service in the :terminal process
-  └─ NativeTerminalEngine / TerminalCanvasView  VT parsing and rendering
-        │
-        ▼
-terminal_pty.c (JNI) ── PRoot (native/, built from source) ── Alpine or Debian rootfs
-```
+The app lock protects access to the desktop. Provider sign-in happens inside each agent. When you choose to report an exit, Horus prefills the issue with bounded diagnostics such as versions, launch phase and exit status. The last terminal screen stays on the phone unless you share it.
 
-Each agent runs as its own guest user (UIDs 61001–61003) with a private home,
-and they all share workspace GID 1000 so they can work on the same projects.
+Android’s app sandbox is the security boundary. Guest users share the workspace through PRoot’s emulated user IDs. Horus runs Codex with `--sandbox danger-full-access` because Codex’s Linux sandbox is unavailable under PRoot. Codex still applies its configured approval policy. Give agents access only to code and folders you trust.
 
-## 𓅃 Security notes
-
-Android's app sandbox is the only real security boundary. PRoot emulates user
-IDs but gives no kernel isolation between agent users, so don't run code you
-don't trust.
-
-Codex's own Linux sandbox doesn't work under PRoot, which is why the shell
-wraps `codex` with `--sandbox danger-full-access`; Codex's approval prompts
-still apply.
-
-Remote access stays off until you pair a computer or turn it on. Any app on
-the phone can reach loopback ports, so the paired key is what keeps others
-out.
+Remote access is off by default. Paired computers reach the phone’s loopback port over `adb forward`. Apps on the phone can also reach loopback, so SSH authentication depends on the paired key. [Security policy](.github/SECURITY.md)
 
 <a id="for-developers"></a>
 
-## 𓏛 For developers
+## For developers
 
 <details>
-<summary><b>Build from source</b></summary>
+<summary><strong>How Horus works</strong></summary>
 
-<br>
+```text
+React Native desktop, settings, and terminal UI
+  │  TerminalRuntime TurboModule and native canvas/input views
+  ▼
+Kotlin terminal runtime
+  ├─ DistroStore                 downloads, verifies, and unpacks Linux
+  ├─ NativeTerminalEngine        libghostty-vt parser and scrollback
+  ├─ TerminalCanvasView          draws the terminal and handles touch selection
+  └─ TerminalSessionService      owns PTY sessions in the :terminal process
+       │
+       ▼
+     JNI PTY helper → PRoot → Alpine or Debian → zsh and coding agents
+```
 
-You need Node.js ≥ 22.11, JDK 17, and the Android SDK and NDK (the standard
-[React Native environment](https://reactnative.dev/docs/set-up-your-environment)),
-plus `make`, `bash`, and `git` for the native runtime.
+</details>
+
+<details>
+<summary><strong>Build and sign an APK</strong></summary>
+
+Use [Node.js 24.19.0](.node-version), JDK 17, Zig 0.17.0, and the Android SDK with `platforms;android-37.0`, build-tools 37.0.0, NDK 27.1.12297006, and CMake 3.22.1. Set `JAVA_HOME` and `ANDROID_HOME`, accept the SDK licenses, and make Zig available on `PATH`. The native builds also use Bash, Git, Make, a C compiler, and standard download and archive tools.
 
 ```sh
 git clone --recurse-submodules https://github.com/scarif-labs/horus.git
 cd horus
 npm ci
-npm run build:android:debug      # or build:android:release
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+npm run build:android:debug
 ```
 
-Cloned without `--recurse-submodules`? Run `git submodule update --init` to
-fetch the PRoot and libandroid-shmem sources.
+For an existing clone, run `git submodule update --init --recursive` first. The debug APK at `android/app/build/outputs/apk/debug/app-debug.apk` includes the JavaScript bundle and uses the development startup flow. To build a debug APK that can be installed alongside the F-Droid app, run `./gradlew -PhorusHarnessCheck :app:assembleDebug` from `android/`.
 
-Debug builds embed the JavaScript bundle, so they start without Metro. They
-also skip the password screens and open straight into a development terminal;
-release builds have the full onboarding and lock flow.
-
-Release builds stay unsigned unless you pass a keystore through Gradle
-properties, for example in `~/.gradle/gradle.properties`:
+`npm run build:android:release` builds the release variant with onboarding and the lock screen. It produces an unsigned APK unless you configure a local signing key. For example, set these properties in your private `~/.gradle/gradle.properties`.
 
 ```properties
 horus.releaseStoreFile=/path/to/release.keystore
@@ -203,130 +124,66 @@ horus.releaseKeyPassword=...
 </details>
 
 <details>
-<summary><b>Tests</b></summary>
-
-<br>
+<summary><strong>Tests and release checks</strong></summary>
 
 ```sh
+node scripts/ci/check-version.js
 npm run typecheck
 npm run lint
-npm run test:unit                # Jest (TypeScript / React Native)
-npm run test:kotlin              # JVM unit tests for the native layer
-npm run test:android:connected   # instrumented tests on a connected device
+npm run scan:terminal-boundary
+npm run test:unit
+npm run test:kotlin
+bash scripts/native/test-unix-socket-translation.sh
 ```
 
-PRs and pushes to `main` run Node checks, host native regressions, Android JVM
-tests, and unsigned release APK validation. See the
-[CI and release maintainer guide](docs/maintainers/ci-and-releases.md) for the
-pinned toolchain, local commands, required checks, and release acceptance.
+The harness release check runs the Alpine and Debian suites in the isolated test package on a specified ARM64 target. Use `node scripts/ci/harness-release.js run "$SERIAL"` on a test device and follow the documented acceptance checks. [CI and release guide](docs/maintainers/ci-and-releases.md) · [ARM64 device testing](docs/testing/android-arm64-validation.md)
 
 </details>
 
 <details>
-<summary><b>Permissions</b></summary>
+<summary><strong>Android permissions</strong></summary>
 
-<br>
-
-| Permission | Why |
-| :-- | :-- |
-| `INTERNET`, `ACCESS_NETWORK_STATE` | Download Linux (Alpine or Debian), packages, and agents; show network state on the home screen |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE` | Keep terminal sessions running in a separate `:terminal` process while the UI is closed |
-| `POST_NOTIFICATIONS` | One notification per running session, and "waiting for you" when an agent finishes a turn |
-| `WAKE_LOCK` | Keep the CPU awake while a session is running |
-| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Asked for during setup so Android doesn't pause long agent runs |
-| `VIBRATE` | Short haptic feedback on button taps |
-| `WRITE_EXTERNAL_STORAGE` (API ≤ 28 only) | Copy a folder to `Download/Horus` on old Android versions |
-
-The diagnostic log stays on the device and records lifecycle metadata only,
-never terminal input or output.
+| Permission | Used for |
+| --- | --- |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | Download Linux, packages and agents, and show network status |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE` | Run terminal sessions in the separate `:terminal` process |
+| `POST_NOTIFICATIONS` | Show running sessions and alerts when an agent needs input |
+| `WAKE_LOCK` | Keep the CPU awake while sessions are working |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Let users keep long-running sessions active under Android’s battery policies |
+| `VIBRATE` | Provide haptic feedback on controls and terminal selection |
+| `WRITE_EXTERNAL_STORAGE` (API 28 and below) | Copy files to Downloads on Android 7–9 |
 
 </details>
 
 <details>
-<summary><b>For F-Droid maintainers</b></summary>
-
-<br>
-
-The build recipe is
-[`metadata/com.scariflabs.horus.yml`](https://gitlab.com/fdroid/fdroiddata/-/blob/master/metadata/com.scariflabs.horus.yml)
-in fdroiddata. New versions are picked up automatically from `vX.Y.Z` tags.
+<summary><strong>F-Droid distribution and build provenance</strong></summary>
 
 | | |
-| :-- | :-- |
-| Package ID | `com.scariflabs.horus` |
-| License | [MIT](LICENSE); bundled components in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
-| Source | <https://github.com/scarif-labs/horus> |
-| Issue tracker | <https://github.com/scarif-labs/horus/issues> |
-| Releases | Git tags `vX.Y.Z`; `versionName` and `versionCode` are in [`android/app/build.gradle`](android/app/build.gradle) |
-| Store metadata | [`fastlane/metadata/android/en-US/`](fastlane/metadata/android/en-US/) (description, screenshots, changelogs by `versionCode`) |
-| ABI | `arm64-v8a` only |
-| Min / target SDK | 24 / 36 |
+| --- | --- |
+| App ID | `com.scariflabs.horus` |
+| Release tags | `vX.Y.Z` |
+| Version name and code | [Android app build file](android/app/build.gradle) |
+| Store metadata | [Fastlane descriptions, screenshots and changelogs](fastlane/metadata/android/en-US/) |
+| Production ABI | `arm64-v8a` |
+| Minimum, target and compile SDK | 24, 36 and 37 |
 
-**Anti-features**
+The [published F-Droid recipe](https://gitlab.com/fdroid/fdroiddata/-/blob/master/metadata/com.scariflabs.horus.yml) describes the store build. GitHub mirrors the F-Droid-signed APK when available. Review the candidate’s toolchain, source mapping and signed artifacts when publishing a new version. [Release and signature verification](docs/maintainers/ci-and-releases.md)
 
-- **NonFreeNet.** Horus downloads Alpine or Debian, its packages, and the coding
-  agents from their upstream servers. Claude Code and Codex need accounts with
-  their providers.
-- **NonFreeAdd.** Horus offers to install Claude Code, which is proprietary.
-  Codex (Apache-2.0), OpenCode, and the plain shell are free software. Horus
-  never handles provider credentials; sign-in happens inside each CLI.
-
-**Built from source**
-
-- **PRoot, talloc, and libandroid-shmem** are compiled during the Gradle build
-  by [`scripts/native/build-proot-runtime.sh`](scripts/native/build-proot-runtime.sh):
-  - `native/proot`: submodule, [termux/proot](https://github.com/termux/proot) v5.1.107.92, GPL-2.0-or-later;
-  - `native/libandroid-shmem`: submodule, [termux/libandroid-shmem](https://github.com/termux/libandroid-shmem) v0.7, BSD-3-Clause;
-  - `native/talloc`: talloc 2.4.3 core sources, vendored, LGPL-3.0-or-later.
-
-  Horus's own changes are in [`native/patches/`](native/patches/). The build
-  writes a runtime manifest with each binary's SHA-256, and the app refuses to
-  start PRoot if the installed binaries don't match it.
-- **The PTY** is [`android/app/src/main/cpp/terminal_pty.c`](android/app/src/main/cpp/terminal_pty.c)
-  (JNI).
-- **Hermes bytecode compiler.** Gradle uses `node_modules/hermes-compiler`'s
-  bundled `hermesc` by default. Set `horus.hermesCommand` (see
-  [`android/app/build.gradle`](android/app/build.gradle)) to use one built from
-  source instead. The F-Droid recipe builds `hermesc` from the Hermes srclib
-  and deletes the prebuilt one.
-
-No binaries are committed except `android/gradle/wrapper/gradle-wrapper.jar`.
-
-**Runtime downloads:** a pinned Alpine minirootfs from
-`dl-cdn.alpinelinux.org`, checked against a SHA-256 in
-[`AlpineRootfsCatalog.kt`](android/app/src/main/java/com/scariflabs/horus/terminal/AlpineRootfsCatalog.kt),
-or, if you pick Debian, a Debian 13 slim rootfs from this repo's
-[`rootfs-debian-13.7-20261005`](https://github.com/scarif-labs/horus/releases/tag/rootfs-debian-13.7-20261005)
-release, checked against a SHA-256 in
-[`RootfsCatalog.kt`](android/app/src/main/java/com/scariflabs/horus/terminal/RootfsCatalog.kt);
-then that distro's packages, then each agent from its publisher the first time
-it is opened.
+- **NonFreeNet.** Horus downloads the Linux rootfs, packages and agents from their publishers. Some agents require a provider account.
+- **NonFreeAdd.** Claude Code is a proprietary optional download. Codex, OpenCode, and the Linux shell are open source.
+- **Native build.** Gradle builds PRoot and libandroid-shmem from pinned submodules, talloc from vendored source, and the PTY helper via the Android NDK. The runtime checks the installed PRoot binaries against the generated SHA-256 manifest. [PRoot build script](scripts/native/build-proot-runtime.sh) · [PRoot patches](native/patches/) · [PTY source](android/app/src/main/cpp/terminal_pty.c)
+- **Terminal engine.** The build fetches and verifies the pinned libghostty-vt 1.0.0 source and dependency archives, then compiles them with Zig. [libghostty-vt build script](scripts/native/build-libghostty-vt.sh)
+- **Hermes.** Gradle uses the compiler from `node_modules/hermes-compiler` by default. For a source-only build, point the `horus.hermesCommand` Gradle property at a compiler you built. The F-Droid recipe describes its Hermes source build. [Android app build file](android/app/build.gradle)
+- **Rootfs downloads.** Horus verifies the selected rootfs before unpacking it. Alpine uses the upstream ARM64 minirootfs and Debian uses the slim ARM64 archive published by this project. [Alpine catalog](android/app/src/main/java/com/scariflabs/horus/terminal/AlpineRootfsCatalog.kt) · [Debian catalog](android/app/src/main/java/com/scariflabs/horus/terminal/RootfsCatalog.kt) · [Debian archive release](https://github.com/scarif-labs/horus/releases/tag/rootfs-debian-13.7-20261005)
 
 </details>
 
-## 𓀀 Community
+## Community
 
-Ask setup and troubleshooting questions in
-[Q&A](https://github.com/scarif-labs/horus/discussions/categories/q-a),
-propose improvements in
-[Ideas](https://github.com/scarif-labs/horus/discussions/categories/ideas),
-or share a workflow in
-[Show and tell](https://github.com/scarif-labs/horus/discussions/categories/show-and-tell).
-Use [Issues](https://github.com/scarif-labs/horus/issues) for reproducible bugs.
+Ask questions, suggest features, or share what you built in [Discussions](https://github.com/scarif-labs/horus/discussions). File reproducible bugs in [Issues](https://github.com/scarif-labs/horus/issues). See [Contributing](CONTRIBUTING.md) and the [Code of Conduct](.github/CODE_OF_CONDUCT.md).
 
-See [Contributing](CONTRIBUTING.md) for reporting and pull request guidance,
-our [Code of Conduct](.github/CODE_OF_CONDUCT.md) for participation standards,
-and the [security policy](.github/SECURITY.md) before reporting a vulnerability.
-
-<p align="center">𓋹 &nbsp; 𓊽 &nbsp; 𓌀 &nbsp; 𓂀 &nbsp; 𓌀 &nbsp; 𓊽 &nbsp; 𓋹</p>
-
-## License
-
-[MIT](LICENSE). Bundled third-party components (xterm.js, PRoot, talloc,
-libandroid-shmem, fonts, agent marks) are listed with their licenses in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Horus is [MIT licensed](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the bundled components.
 
 <div align="center">
-<br>
 <sub>𓆣 &nbsp;Made by <a href="https://scariflabs.com">Scarif Labs</a></sub>
 </div>
