@@ -18,7 +18,9 @@ No root. No Termux. Open source.
 
 </div>
 
-Horus runs Alpine or Debian in app storage and gives you a zsh shell, a shared project workspace, and coding agents you can open from the desktop. This README describes the 2.0 source tree. The download links lead to published builds.
+Horus gives you a Linux workspace on your Android phone. You can type commands, work on your project files, and open AI coding assistants from the app’s home screen.
+
+This guide covers Horus 2.0. Use the download links above to get the app.
 
 <p align="center"><img src="docs/screenshots/desktop-2.0.png" width="320" alt="Horus 2.0 desktop with device widgets, a running terminal, and the dock"></p>
 

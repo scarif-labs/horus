@@ -125,6 +125,7 @@ type ManagedWindow = Readonly<{
   state: DesktopWindowState;
   turnState?: 'idle' | 'working';
   startedAtMs: number;
+  openedAtMs?: number;
   hibernatedAtMs?: number;
   /** Reopened from parked; a refused start parks it again instead of leaving a stub. */
   resumedFromPark?: boolean;
@@ -188,6 +189,7 @@ function toWindowEntry(
     ...(win.cwd !== undefined ? {cwd: win.cwd} : {}),
     state: effectiveState,
     startedAtMs: win.startedAtMs,
+    openedAtMs: win.openedAtMs,
     ...(lastActiveAtMs !== undefined ? {lastActiveAtMs} : {}),
   };
 }
@@ -777,11 +779,11 @@ function AppContent(): React.JSX.Element {
         const liveSession = liveById.get(win.sessionId);
         if (liveSession !== undefined || win.id === activeWindowIdRef.current) {
           knownSessionIds.add(win.sessionId);
-          kept.push(
-            liveSession?.turnState !== undefined && liveSession.turnState !== win.turnState
-              ? {...win, turnState: liveSession.turnState}
-              : win,
-          );
+          const turnState = liveSession?.turnState ?? win.turnState;
+          const openedAtMs = liveSession?.openedAtMs ?? win.openedAtMs;
+          kept.push(turnState !== win.turnState || openedAtMs !== win.openedAtMs
+            ? {...win, turnState, openedAtMs}
+            : win);
         }
       }
       for (const session of sessions) {
@@ -801,6 +803,7 @@ function AppContent(): React.JSX.Element {
           ...(session.turnState !== undefined ? {turnState: session.turnState} : {}),
           state: 'minimized',
           startedAtMs: session.startedAtMs,
+          openedAtMs: session.openedAtMs,
           instanceKey: ++windowSeqRef.current,
         });
       }
@@ -1893,6 +1896,7 @@ function AppContent(): React.JSX.Element {
           sessionCommand={activeWindow.command}
           existingSessionId={activeWindow.sessionId}
           otherWindowSessionIds={otherWindowSessionIds}
+          desktopWindows={windowEntries}
           runtimeReady={runtimeReady}
           stopSessionOnUnmount={activeWindow.completionMarker !== undefined}
           toolchain={activeWindow.toolchain ?? 'shell'}

@@ -11,4 +11,13 @@ describe('distinctWindowLabels', () => {
     expect(labels.get('b')).toBe('Bare terminal 2');
     expect(labels.get('c')).toBe('OpenCode');
   });
+
+  it('keeps labels when the sessions restart in reverse order', () => {
+    const labels = distinctWindowLabels([
+      {...win('second', 'Bare terminal', 30), openedAtMs: 20},
+      {...win('first', 'Bare terminal', 40), openedAtMs: 10},
+    ]);
+    expect(labels.get('first')).toBe('Bare terminal');
+    expect(labels.get('second')).toBe('Bare terminal 2');
+  });
 });

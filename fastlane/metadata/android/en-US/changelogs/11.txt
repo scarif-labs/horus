@@ -4,3 +4,4 @@
 - Show clearer fixes for agent sign-in, trust, connection, and install failures
 - Keep terminal output out of prefilled issue reports
 - Validate agent installs before switching versions and retain a rollback option
+- Wallpapers by @_OAK200 (https://twitter.com/_OAK200)

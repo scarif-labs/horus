@@ -44,6 +44,7 @@ import {useHardwareBack} from './useHardwareBack';
 import {ZshThemePicker} from './ZshThemePicker';
 
 export const HORUS_DOCS_URL = 'https://www.scariflabs.com/horus/docs';
+const WALLPAPER_ARTIST_URL = 'https://twitter.com/_OAK200';
 
 export type SettingsPageId =
   | 'list'
@@ -554,6 +555,15 @@ export function SessionSettingsScreen({
                   </Text>
                 )}
                 testID="settings-app-version"
+              />
+              <SettingsRow
+                accessibilityLabel="Wallpapers by @_OAK200. Open the artist’s Twitter profile"
+                label="Wallpapers by @_OAK200"
+                onPress={() => {
+                  openUrl(WALLPAPER_ARTIST_URL).catch(() => undefined);
+                }}
+                right={<SettingsExternalMark />}
+                testID="settings-wallpaper-credit"
               />
             </SettingsSection>
           </View>

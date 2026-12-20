@@ -2,6 +2,7 @@ import type {DeviceSnapshot} from '../device/deviceSnapshot';
 import type {TerminalToolchainTarget} from '../native/NativeTerminalRuntime';
 import type {LinuxDistro, ProfileUser} from '../profile/profileStore';
 import type {GithubAccount} from '../projects/githubRepositories';
+export {distinctWindowLabels} from '../terminal/toolchainLabels';
 
 export type DesktopWindowKind =
   | 'terminal'
@@ -36,6 +37,7 @@ export type DesktopWindowEntry = Readonly<{
   cwd?: string;
   state: DesktopWindowState;
   startedAtMs?: number;
+  openedAtMs?: number;
   /** When the window was last brought to the front; drives dock "reopen latest". */
   lastActiveAtMs?: number;
 }>;
@@ -67,6 +69,7 @@ export type DesktopViewProps = Readonly<{
   maxWindows?: number;
   now: Date;
   keyboardVisible: boolean;
+  compactLandscape?: boolean;
   menuOpen: boolean;
   topInset: number;
   onToggleMenu: () => void;
@@ -303,21 +306,6 @@ export function mostRecentWindowForAction(
   activeWindowId?: string,
 ): DesktopWindowEntry | undefined {
   return windowsForAction(windows, action, activeWindowId)[0];
-}
-
-/**
- * Window labels that tell same-named windows apart: the first one opened
- * keeps its title, later ones get "Bare terminal 2", "Bare terminal 3".
- */
-export function distinctWindowLabels(windows: readonly DesktopWindowEntry[]): ReadonlyMap<string, string> {
-  const byTitle = new Map<string, DesktopWindowEntry[]>();
-  for (const win of windows) byTitle.set(win.title, [...(byTitle.get(win.title) ?? []), win]);
-  const labels = new Map<string, string>();
-  for (const [title, group] of byTitle) {
-    const ordered = [...group].sort((left, right) => (left.startedAtMs ?? 0) - (right.startedAtMs ?? 0));
-    ordered.forEach((win, index) => labels.set(win.id, index === 0 ? title : `${title} ${index + 1}`));
-  }
-  return labels;
 }
 
 export function formatUserHost(user?: ProfileUser): string {

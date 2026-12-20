@@ -27,6 +27,7 @@ class TerminalSessionJournal(
     val command: String?,
     val startedAtMs: Long,
     val toolchainTarget: String? = null,
+    val openedAtMs: Long = startedAtMs,
   )
 
   private val lock = Any()
@@ -108,7 +109,8 @@ class TerminalSessionJournal(
         targetValue is String -> targetValue
         else -> continue
       }
-      val record = Record(sessionId, rows, columns, command, startedAtMs, toolchainTarget)
+      val openedAtMs = value.optLong(KEY_OPENED_AT_MS, startedAtMs)
+      val record = Record(sessionId, rows, columns, command, startedAtMs, toolchainTarget, openedAtMs)
       if (isValid(record) && records.none { it.sessionId == record.sessionId }) {
         records += record
       }
@@ -150,6 +152,7 @@ class TerminalSessionJournal(
           .put(KEY_COLUMNS, record.columns)
           .put(KEY_COMMAND, record.command ?: JSONObject.NULL)
           .put(KEY_STARTED_AT_MS, record.startedAtMs)
+          .put(KEY_OPENED_AT_MS, record.openedAtMs)
           .put(KEY_TOOLCHAIN_TARGET, record.toolchainTarget ?: JSONObject.NULL),
       )
     }
@@ -175,7 +178,8 @@ class TerminalSessionJournal(
       TerminalSessionContract.isValidColumns(record.columns) &&
       (record.command == null || record.command.isNotEmpty() && record.command.length <= TerminalSessionContract.MAX_COMMAND_LENGTH) &&
       (record.toolchainTarget == null || TerminalRuntimeContract.isValidToolchainTarget(record.toolchainTarget)) &&
-      record.startedAtMs >= 0L
+      record.startedAtMs >= 0L &&
+      record.openedAtMs >= 0L
 
   private fun countsAgainstSessionLimit(record: Record): Boolean =
     record.toolchainTarget != TerminalRuntimeContract.TOOLCHAIN_TARGET_GITHUB
@@ -195,6 +199,7 @@ class TerminalSessionJournal(
     const val KEY_COLUMNS = "columns"
     const val KEY_COMMAND = "command"
     const val KEY_STARTED_AT_MS = "startedAtMs"
+    const val KEY_OPENED_AT_MS = "openedAtMs"
     const val KEY_TOOLCHAIN_TARGET = "toolchainTarget"
   }
 }
