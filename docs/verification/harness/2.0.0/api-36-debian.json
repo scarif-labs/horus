@@ -3,7 +3,7 @@
   "api": 36,
   "distro": "debian",
   "abi": "arm64-v8a",
-  "source": "e76db7c6aad77e98da83336ce5ab6f5c1ab4188d1b8d71974599f4f6d8c2af72",
+  "source": "4cf570b2317945b18f0dea97b2be587f6f43a8261e5466ea632cf37db3b3f970",
   "test": "HarnessReleaseDeviceTest",
   "passed": true
 }
