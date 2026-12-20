@@ -231,7 +231,7 @@ class ProotSessionLauncherTest {
       val profile = File(home, ".profile")
       assertTrue(profile.isFile)
       assertTrue(profile.readText().contains(ProotSessionLauncher.CODEX_PROFILE_BEGIN))
-      assertTrue(profile.readText().contains("command codex --sandbox danger-full-access --no-daemon \"\$@\""))
+      assertTrue(profile.readText().contains("command codex --sandbox danger-full-access --no-daemon -c check_for_update_on_startup=false \"\$@\""))
       assertTrue(profile.readText().contains(ProotSessionLauncher.ZSH_PROFILE_BEGIN))
       val zshrc = File(home, ".zshrc")
       assertTrue(zshrc.isFile)
@@ -305,11 +305,12 @@ class ProotSessionLauncherTest {
 
       assertEquals(first, second)
       assertTrue(first.startsWith("export HORUS_TEST=keep\n"))
-      assertTrue(first.contains("command codex --sandbox danger-full-access --no-daemon \"\$@\""))
+      assertTrue(first.contains("command codex --sandbox danger-full-access --no-daemon -c check_for_update_on_startup=false \"\$@\""))
       assertEquals(1, first.split(ProotSessionLauncher.CODEX_PROFILE_BEGIN).size - 1)
       assertEquals(1, first.split(ProotSessionLauncher.ZSH_PROFILE_BEGIN).size - 1)
       val zshrc = File(home, ".zshrc")
       val firstZshrc = zshrc.readText()
+      assertTrue(firstZshrc.contains("command codex --sandbox danger-full-access --no-daemon -c check_for_update_on_startup=false \"\$@\""))
       launcher.interactiveShellLaunchSpec(rootfs, home)
       assertEquals(firstZshrc, zshrc.readText())
       assertEquals(1, firstZshrc.split(ProotSessionLauncher.ZSHRC_BEGIN).size - 1)
@@ -1684,7 +1685,7 @@ class ProotSessionLauncherTest {
   }
 
   @Test
-  fun codexProfileRequestsUnsandboxedModeWithoutChangingApprovalArguments() {
+  fun codexProfileDisablesStartupUpdateChecksAndForwardsArguments() {
     val base = Files.createTempDirectory("horus-codex-wrapper").toFile()
     try {
       val rootfs = File(base, "rootfs").apply { mkdirs() }
@@ -1708,7 +1709,10 @@ class ProotSessionLauncherTest {
         .start()
       val output = process.inputStream.bufferedReader().readLines()
       assertEquals(0, process.waitFor())
-      assertEquals(listOf("--sandbox", "danger-full-access", "--no-daemon", "exec", "inspect"), output)
+      assertEquals(
+        listOf("--sandbox", "danger-full-access", "--no-daemon", "-c", "check_for_update_on_startup=false", "exec", "inspect"),
+        output,
+      )
     } finally {
       base.deleteRecursively()
     }

@@ -1353,13 +1353,17 @@ class ProotSessionLauncher(
     private const val CLAUDE_AGENT_INSTRUCTIONS_NAME = "CLAUDE.md"
     private val OPENCODE_CONFIG_DIRECTORY_PARTS = listOf(".config", "opencode")
     private const val OPENCODE_AGENT_INSTRUCTIONS_NAME = "AGENTS.md"
+    // Horus publishes its own Codex launcher. The upstream npm updater
+    // cannot replace it, so disable startup update checks on launch.
+    private const val CODEX_LAUNCH_OPTIONS =
+      "--sandbox danger-full-access --no-daemon -c check_for_update_on_startup=false"
     private val CODEX_PROFILE_BLOCK = """
       $CODEX_PROFILE_BEGIN
       # Codex Linux sandboxing is unavailable under Android PRoot, and so is
       # its background app-server: PRoot maps its control socket to a host
       # path longer than a Unix socket allows, so the server never listens.
       codex() {
-        command codex --sandbox danger-full-access --no-daemon "${'$'}@"
+        command codex $CODEX_LAUNCH_OPTIONS "${'$'}@"
       }
       export HORUS_CODEX_MODE=unsandboxed
       $CODEX_PROFILE_END
@@ -1421,7 +1425,7 @@ ${ZSH_EXIT_SCRIPT.prependIndent("      ")}
       # Codex's Linux sandboxing and background app-server are unavailable
       # under Android PRoot (see the profile block).
       codex() {
-        command codex --sandbox danger-full-access --no-daemon "${'$'}@"
+        command codex $CODEX_LAUNCH_OPTIONS "${'$'}@"
       }
       export HORUS_CODEX_MODE=unsandboxed
       if [[ "${'$'}{HORUS_BOOTSTRAP:-}" == 1 ]]; then
