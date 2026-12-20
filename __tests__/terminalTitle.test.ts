@@ -30,6 +30,13 @@ describe('terminalWindowSubtitle', () => {
     expect(terminalWindowSubtitle('/workspace/projects', ' \u0007 ')).toBe('/workspace/projects');
     expect(terminalWindowSubtitle(undefined, undefined)).toBeUndefined();
   });
+
+  it('keeps the cwd when the program title only repeats the window name', () => {
+    expect(terminalWindowSubtitle('/workspace/projects/s1', 'OpenCode', 'OpenCode')).toBe('/workspace/projects/s1');
+    expect(terminalWindowSubtitle('/workspace/projects/s1', '✳ Claude Code', 'Claude Code')).toBe('/workspace/projects/s1');
+    expect(terminalWindowSubtitle('/workspace/projects/s1', 'OpenCode - fix tests', 'OpenCode')).toBe('OpenCode - fix tests');
+    expect(terminalWindowSubtitle(undefined, 'OpenCode', 'OpenCode')).toBe('OpenCode');
+  });
 });
 
 describe('createTerminalTitleThrottle', () => {

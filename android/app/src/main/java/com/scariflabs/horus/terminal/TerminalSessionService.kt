@@ -79,6 +79,11 @@ class TerminalSessionService : Service() {
   private val sessionRecords = ConcurrentHashMap<String, TerminalSessionJournal.Record>()
   /** Active utility sessions are intentionally invisible to the user quota and Recents. */
   private val nonCountingSessionIds = ConcurrentHashMap.newKeySet<String>()
+  /**
+   * Sessions this service started again from the journal after Android ended
+   * the previous process (an app update does). Their earlier output is gone.
+   */
+  private val restartedSessionIds = ConcurrentHashMap.newKeySet<String>()
   private val histories = ConcurrentHashMap<String, BoundedSessionOutputHistory>()
   private val unlockGrant = SessionUnlockGrant(clock = SystemClock::elapsedRealtime)
   private val turnLock = Any()
@@ -214,6 +219,7 @@ class TerminalSessionService : Service() {
     override fun onSessionExit(info: TerminalSessionSupervisor.SessionExitInfo) {
       attachedSessions.remove(info.sessionId)
       nonCountingSessionIds.remove(info.sessionId)
+      restartedSessionIds.remove(info.sessionId)
       val peak = sessionPeakMemory.remove(info.sessionId)
       val toolchain = sessionRecords[info.sessionId]?.toolchainTarget ?: TerminalRuntimeContract.TOOLCHAIN_TARGET_SHELL
       synchronized(turnLock) {
@@ -737,6 +743,7 @@ class TerminalSessionService : Service() {
         if (persistsAcrossServiceRestart) runCatching { journal.remove(sessionId) }
       }
       nonCountingSessionIds.remove(sessionId)
+      restartedSessionIds.remove(sessionId)
     }
     if (!retainForWork()) {
       discardRecord()
@@ -986,6 +993,7 @@ class TerminalSessionService : Service() {
       is TerminalSessionSupervisor.StopOutcome.Stopped -> {
         sessionRecords.remove(sessionId)
         nonCountingSessionIds.remove(sessionId)
+        restartedSessionIds.remove(sessionId)
         attachedSessions.remove(sessionId)
         sessionPeakMemory.remove(sessionId)
         runCatching { journal.remove(sessionId) }
@@ -1080,6 +1088,7 @@ class TerminalSessionService : Service() {
           putLong(TerminalSessionServiceProtocol.KEY_STARTED_AT_MS, record.startedAtMs)
           // Lets a reopened session start the same app again after it quits.
           record.command?.let { putString(TerminalSessionServiceProtocol.KEY_COMMAND, it) }
+          if (record.sessionId in restartedSessionIds) putBoolean(TerminalSessionServiceProtocol.KEY_RESTARTED, true)
           putString(
             TerminalSessionServiceProtocol.KEY_TURN_STATE,
             synchronized(turnLock) {
@@ -1205,6 +1214,7 @@ class TerminalSessionService : Service() {
     attachedSessions.clear()
     sessionRecords.clear()
     nonCountingSessionIds.clear()
+    restartedSessionIds.clear()
     histories.clear()
     sessionPeakMemory.clear()
     cancelSessionNotifications()
@@ -1235,6 +1245,7 @@ class TerminalSessionService : Service() {
               // Same command, fresh process: Recents counts its age from now.
               val restarted = record.copy(startedAtMs = System.currentTimeMillis())
               sessionRecords[record.sessionId] = restarted
+              restartedSessionIds += record.sessionId
               runCatching { journal.upsert(restarted) }
               scheduleOomShieldTick()
             }
@@ -1253,6 +1264,7 @@ class TerminalSessionService : Service() {
     if (remoteServerDelegate.isInitialized()) runCatching { remoteServer.close() }
     sessionRecords.clear()
     nonCountingSessionIds.clear()
+    restartedSessionIds.clear()
     histories.clear()
     sessionPeakMemory.clear()
     clearAllSessionTimings()

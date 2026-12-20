@@ -1200,6 +1200,9 @@ class TerminalRuntimeModule(
                   if (turnState == "working" || turnState == "idle") {
                     putString("turnState", turnState)
                   }
+                  if (item.getBoolean(TerminalSessionServiceProtocol.KEY_RESTARTED, false)) {
+                    putBoolean("restarted", true)
+                  }
                 },
               )
             }

@@ -22,7 +22,7 @@ import {
   type ProjectSummary,
 } from './src/projects/projectTypes';
 import {projectSelectionKey} from './src/ui/projects/ProjectList';
-import {WORKSPACE_PROJECTS_DIRECTORY, buildProjectCloneCommand, harnessSessionTarget, printHiddenMarker, projectDirectoryFromCommand, workspaceProjectDirectory} from './src/projects/projectCommands';
+import {WORKSPACE_PROJECTS_DIRECTORY, buildProjectCloneCommand, harnessSessionTarget, printHiddenMarker, projectDirectoryFromCommand, sessionDirectoryFromCommand, workspaceProjectDirectory} from './src/projects/projectCommands';
 import {DISTRO_NAMES, LINUX_DISTROS, dismissAccountIntro, lockedOutMessage, readUserProfile, updateUserProfile, verifyUserPassword, type LinuxDistro, type ProfileUser, type UserProfile} from './src/profile/profileStore';
 import {setupOnboardingProfile} from './src/profile/onboardingSetup';
 import {readDownloadSources, writeDownloadSources} from './src/terminal/downloadSources';
@@ -125,6 +125,10 @@ type ManagedWindow = Readonly<{
   turnState?: 'idle' | 'working';
   startedAtMs: number;
   hibernatedAtMs?: number;
+  /** Reopened from parked; a refused start parks it again instead of leaving a stub. */
+  resumedFromPark?: boolean;
+  /** Its start was refused at the app limit; it holds no session. */
+  limitRefused?: boolean;
   instanceKey: number;
 }>;
 
@@ -171,7 +175,7 @@ function toWindowEntry(
 ): DesktopWindowEntry {
   const effectiveState: DesktopWindowState =
     win.id === activeWindowId ? 'active' : win.state === 'hibernated' ? 'hibernated' : 'minimized';
-  const subtitle = terminalWindowSubtitle(win.subtitle, win.terminalTitle);
+  const subtitle = terminalWindowSubtitle(win.subtitle, win.terminalTitle, win.title);
   return {
     id: win.id,
     kind: win.kind,
@@ -750,6 +754,13 @@ function AppContent(): React.JSX.Element {
     setMemoryPolicy(policy);
     if (sessions === undefined) return;
     const liveById = new Map(sessions.map(session => [session.sessionId, session]));
+    const adoptedRestarted = sessions.some(session =>
+      session.restarted === true &&
+      !windowsRef.current.some(win => win.kind === 'terminal' && win.sessionId === session.sessionId),
+    );
+    if (adoptedRestarted) {
+      showHibernationNotice('Horus was updated or closed by Android, so your apps started again. Earlier output is gone.');
+    }
     setWindows(current => {
       const knownSessionIds = new Set<string>();
       const kept: ManagedWindow[] = [];
@@ -781,7 +792,7 @@ function AppContent(): React.JSX.Element {
           id: `session-${session.sessionId}`,
           kind: 'terminal',
           title: sessionTitle(session),
-          subtitle: cwd ?? session.toolchain.toUpperCase(),
+          subtitle: sessionDirectoryFromCommand(session.command) ?? session.toolchain.toUpperCase(),
           ...(cwd !== undefined ? {cwd} : {}),
           eyebrow: 'RECENT SESSION',
           icon: iconForToolchain(session.toolchain),
@@ -796,7 +807,7 @@ function AppContent(): React.JSX.Element {
       }
       return kept;
     });
-  }, [loadRecentSessions]);
+  }, [loadRecentSessions, showHibernationNotice]);
 
   React.useEffect(() => {
     if (!authenticated) return undefined;
@@ -1126,6 +1137,8 @@ function AppContent(): React.JSX.Element {
                   sessionId: undefined,
                   command: resumeCmd,
                   hibernatedAtMs: undefined,
+                  resumedFromPark: true,
+                  limitRefused: undefined,
                   startedAtMs: Date.now(),
                   instanceKey: seq,
                 }
@@ -1586,11 +1599,43 @@ function AppContent(): React.JSX.Element {
         .filter(win => win.id === windowId || win.id !== `session-${sessionId}`)
         .map(win =>
           win.id === windowId && win.kind === 'terminal'
-            ? {...win, sessionId, ...(win.id === activeWindowIdRef.current ? {state: 'active' as const} : {})}
+            ? {
+                ...win,
+                sessionId,
+                resumedFromPark: undefined,
+                limitRefused: undefined,
+                ...(win.id === activeWindowIdRef.current ? {state: 'active' as const} : {}),
+              }
             : win,
         ),
     );
   }, []);
+
+  const handleSessionLimitRefused = React.useCallback((windowId: string) => {
+    setWindows(current =>
+      current.map(win => (win.id === windowId && win.sessionId === undefined ? {...win, limitRefused: true} : win)),
+    );
+  }, []);
+
+  // A start refused at the app limit holds no session. Once the user leaves
+  // its window, a reopened parked app parks again and a new launch goes away,
+  // so neither counts as running nor reopens on the refusal.
+  React.useEffect(() => {
+    if (!windows.some(win => win.limitRefused === true && win.id !== activeWindowId)) return;
+    setWindows(current =>
+      current.flatMap(win => {
+        if (win.limitRefused !== true || win.id === activeWindowId || win.sessionId !== undefined) return [win];
+        if (win.resumedFromPark !== true) return [];
+        return [{
+          ...win,
+          state: 'hibernated' as const,
+          limitRefused: undefined,
+          resumedFromPark: undefined,
+          hibernatedAtMs: Date.now(),
+        }];
+      }),
+    );
+  }, [activeWindowId, windows]);
 
   const readOomSummary = React.useCallback(async (sessionId: string): Promise<string | undefined> => {
     const diag = await readLastOomDiagnostic(sessionId);
@@ -1808,6 +1853,7 @@ function AppContent(): React.JSX.Element {
           embedded
           theme={theme}
           onSessionStarted={sessionId => handleSessionStarted(activeWindow.id, sessionId)}
+          onSessionLimitRefused={() => handleSessionLimitRefused(activeWindow.id)}
           onTitleChange={title => handleTerminalTitleChange(activeWindow.id, title)}
           readOomSummary={readOomSummary}
           onBack={completionPending ? undefined : leaveActiveTerminal}

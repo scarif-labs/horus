@@ -95,6 +95,8 @@ export type TerminalScreenProps = Readonly<{
   embedded?: boolean;
   theme?: ThemeTokens;
   onSessionStarted?: (sessionId: string) => void;
+  /** The start was refused at the app limit; the limit overlay is showing. */
+  onSessionLimitRefused?: () => void;
   /** The running program's OSC 0/2 window title, throttled; "" when it has none. */
   onTitleChange?: (title: string) => void;
   readOomSummary?: (sessionId: string) => Promise<string | undefined>;
@@ -238,7 +240,7 @@ const TerminalHeader = React.memo(function TerminalHeaderView({embedded = false,
 });
 
 
-export function TerminalScreen({client: providedClient, runtime = undefined, onBack, onGithubDeviceLogin, onHome, sessionCommand, completionMarker, onCompletion, onCommandFailure, onCommandFailureOutput, frozenOutput, existingSessionId, otherWindowSessionIds, runtimeReady = false, sizeWaitMs = SESSION_SIZE_WAIT_MS, stopSessionOnUnmount = true, toolchain = 'shell', embedded = false, theme, onSessionStarted, onTitleChange, readOomSummary}: TerminalScreenProps): React.JSX.Element {
+export function TerminalScreen({client: providedClient, runtime = undefined, onBack, onGithubDeviceLogin, onHome, sessionCommand, completionMarker, onCompletion, onCommandFailure, onCommandFailureOutput, frozenOutput, existingSessionId, otherWindowSessionIds, runtimeReady = false, sizeWaitMs = SESSION_SIZE_WAIT_MS, stopSessionOnUnmount = true, toolchain = 'shell', embedded = false, theme, onSessionStarted, onSessionLimitRefused, onTitleChange, readOomSummary}: TerminalScreenProps): React.JSX.Element {
   const mountedFrozenOutput = React.useRef(frozenOutput).current;
   const [viewport, setViewport] = React.useState({width: 0, height: 0});
   const viewportRef = React.useRef(viewport);
@@ -358,6 +360,11 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
   const displayBufferRef = React.useRef<TerminalCellBuffer | undefined>(undefined);
   const [error, setError] = React.useState<string | undefined>(undefined);
   const sessionLimitReached = error === 'session_limit_reached';
+  const onSessionLimitRefusedRef = React.useRef(onSessionLimitRefused);
+  onSessionLimitRefusedRef.current = onSessionLimitRefused;
+  React.useEffect(() => {
+    if (sessionLimitReached) onSessionLimitRefusedRef.current?.();
+  }, [sessionLimitReached]);
   const [outputHistoryGap, setOutputHistoryGap] = React.useState(false);
   const [ctrlMode, setCtrlMode] = React.useState<'off' | 'once' | 'locked'>('off');
   const [altMode, setAltMode] = React.useState<'off' | 'once' | 'locked'>('off');
@@ -1505,7 +1512,8 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
                 onSwipe={handleOutputSwipe}
                 onMouseWheel={handleOutputMouseWheel}
                 onScrollStateChange={handleOutputScrollStateChange}
-                placeholder={`${toolchainInstallLabel(toolchain)} install starting…`}
+                // A refused start never installs anything; the limit overlay explains it.
+                placeholder={sessionLimitReached ? '' : `${toolchainInstallLabel(toolchain)} install starting…`}
                 onLayout={handleOutputLayout}
               />
             )}

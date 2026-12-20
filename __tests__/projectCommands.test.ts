@@ -1,8 +1,10 @@
+import {buildZshCommand} from '../src/terminal/commandFactory';
 import {
   buildProjectCloneCommand,
   harnessSessionTarget,
   printHiddenMarker,
   projectDirectoryFromCommand,
+  sessionDirectoryFromCommand,
   workspaceProjectDirectory,
 } from '../src/projects/projectCommands';
 import {buildResumeCommand} from '../src/desktop/windowHibernation';
@@ -130,5 +132,16 @@ describe('projectDirectoryFromCommand', () => {
     expect(projectDirectoryFromCommand("cd '/workspace/projects' && exec zsh -l")).toBeUndefined();
     expect(projectDirectoryFromCommand("cd '/workspace/projects/..' && exec zsh")).toBeUndefined();
     expect(projectDirectoryFromCommand("cd '/home/yolo' && exec zsh")).toBeUndefined();
+  });
+});
+
+describe('sessionDirectoryFromCommand', () => {
+  it('names the projects folder for a rebuilt Bare terminal', () => {
+    const bare = buildZshCommand('mkdir -p /workspace/projects && cd /workspace/projects && exec zsh -l');
+    expect(sessionDirectoryFromCommand(bare)).toBe('/workspace/projects');
+    expect(sessionDirectoryFromCommand(harnessSessionTarget({title: 'OpenCode', toolchain: 'opencode'} as never, 's1', '/workspace/projects/s1').command))
+      .toBe('/workspace/projects/s1');
+    expect(sessionDirectoryFromCommand('cd /workspace/projectsX && exec zsh')).toBeUndefined();
+    expect(sessionDirectoryFromCommand(undefined)).toBeUndefined();
   });
 });

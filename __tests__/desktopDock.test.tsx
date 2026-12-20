@@ -379,7 +379,7 @@ describe('window strip', () => {
     const within = await render(<DesktopShell {...shellProps({windows, maxWindows: 2})} />);
     const withinCount = within.root.findByProps({testID: 'mac-windows-count'});
     expect(textOf(withinCount)).toBe('APPS 2 / 2');
-    expect(withinCount.props.accessibilityLabel).toBeUndefined();
+    expect(withinCount.props.accessibilityLabel).toBe('2 of 2 apps running');
     const normalColor = colorOf(within);
     await unmount(within);
 

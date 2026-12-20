@@ -831,10 +831,11 @@ export function MacDesktopView({
           variant="bar">
           <View style={styles.windowsCountWrap}>
             <Text
+              // Always set: Android keeps a stale label when it goes back to undefined.
               accessibilityLabel={
                 overSessionLimit
                   ? `${sessionCount} apps running, limit ${maxWindows}. New apps wait until one closes.`
-                  : undefined
+                  : `${sessionCount} of ${maxWindows} apps running`
               }
               style={[
                 styles.windowsStripLabel,

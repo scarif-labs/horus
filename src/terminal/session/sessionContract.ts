@@ -85,6 +85,8 @@ export type TerminalSessionTurnState = 'working' | 'idle';
 export type ActiveTerminalSession = Readonly<
   TerminalSessionSummary & {
     turnState?: TerminalSessionTurnState;
+    /** Started again after Android ended Horus (an app update does); its earlier output is gone. */
+    restarted?: true;
   }
 >;
 export type TrustedSessionList = Readonly<
@@ -528,13 +530,14 @@ export function isListTerminalSessionsResponse(
   }
   const seenIds = new Set<string>();
   return value.sessions.every(session => {
-    if (!isRecord(session) || !hasOnlyKeys(session, ['sessionId', 'toolchain', 'startedAtMs', 'command', 'turnState'])) return false;
+    if (!isRecord(session) || !hasOnlyKeys(session, ['sessionId', 'toolchain', 'startedAtMs', 'command', 'turnState', 'restarted'])) return false;
     if (!isValidTerminalSessionId(session.sessionId) || seenIds.has(session.sessionId)) return false;
     if (typeof session.toolchain !== 'string' || !TERMINAL_TOOLCHAIN_TARGETS.includes(session.toolchain as TerminalToolchainTarget)) return false;
     if (!isSafeIntegerInRange(session.startedAtMs, 0, Number.MAX_SAFE_INTEGER)) return false;
     if (session.command !== undefined &&
       (typeof session.command !== 'string' || session.command.length === 0 || session.command.length > TERMINAL_SESSION_MAX_COMMAND_LENGTH)) return false;
     if (session.turnState !== undefined && session.turnState !== 'working' && session.turnState !== 'idle') return false;
+    if (session.restarted !== undefined && session.restarted !== true) return false;
     seenIds.add(session.sessionId);
     return true;
   });

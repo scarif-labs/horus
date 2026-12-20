@@ -14,10 +14,25 @@ export function normalizeTerminalTitle(raw: string): string {
   return `${Array.from(flat).slice(0, MAX_TERMINAL_TITLE_LENGTH - 1).join('').trimEnd()}…`;
 }
 
-/** A title the running program set wins; otherwise the window keeps its own subtitle (usually the cwd). */
-export function terminalWindowSubtitle(fallback: string | undefined, terminalTitle: string | undefined): string | undefined {
+/** Letters and digits only, lowercased, so "✳ Claude Code" matches "Claude Code". */
+function titleKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+/**
+ * A title the running program set wins; otherwise the window keeps its own
+ * subtitle (usually the cwd). A program title that only repeats the window's
+ * name (OpenCode sets "OpenCode") says nothing new, so the subtitle stays.
+ */
+export function terminalWindowSubtitle(
+  fallback: string | undefined,
+  terminalTitle: string | undefined,
+  windowTitle?: string,
+): string | undefined {
   const title = terminalTitle === undefined ? '' : normalizeTerminalTitle(terminalTitle);
-  return title.length > 0 ? title : fallback;
+  if (title.length === 0) return fallback;
+  if (fallback !== undefined && windowTitle !== undefined && titleKey(title) === titleKey(windowTitle)) return fallback;
+  return title;
 }
 
 export type TerminalTitleThrottle = Readonly<{

@@ -25,6 +25,16 @@ export function projectDirectoryFromCommand(command: string | undefined): string
   return workspaceProjectDirectory(name);
 }
 
+// The Bare terminal's own launch command: `cd /workspace/projects && exec zsh -l`.
+const PROJECTS_CD_PATTERN = /\bcd \/workspace\/projects(?=[\s;&]|$)/;
+
+/** Like [projectDirectoryFromCommand], but also knows a shell started in the projects folder. */
+export function sessionDirectoryFromCommand(command: string | undefined): string | undefined {
+  const project = projectDirectoryFromCommand(command);
+  if (project !== undefined || command === undefined) return project;
+  return PROJECTS_CD_PATTERN.test(command) ? WORKSPACE_PROJECTS_DIRECTORY : undefined;
+}
+
 export function harnessSessionTarget(harness: MetroLaunchTarget, name: string, directory: string): MetroLaunchTarget {
   const toolchain = harness.toolchain ?? 'shell';
   const command = toolchain === 'opencode' ? 'opencode' : toolchain === 'claude' ? CLAUDE_COMMAND : 'codex';

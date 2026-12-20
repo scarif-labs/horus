@@ -437,6 +437,12 @@ describe('session list validator', () => {
     expect(isListTerminalSessionsResponse(list([{...session, turnState: ''}]), 'list-1')).toBe(false);
     expect(isListTerminalSessionsResponse(list([{...session, turnState: 1}]), 'list-1')).toBe(false);
   });
+
+  test('accepts restarted only as true', () => {
+    expect(isListTerminalSessionsResponse(list([{...session, restarted: true}]), 'list-1')).toBe(true);
+    expect(isListTerminalSessionsResponse(list([{...session, restarted: false}]), 'list-1')).toBe(false);
+    expect(isListTerminalSessionsResponse(list([{...session, restarted: 'yes'}]), 'list-1')).toBe(false);
+  });
 });
 
 describe('session event validators', () => {

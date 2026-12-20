@@ -73,4 +73,5 @@ object TerminalSessionServiceProtocol {
   const val KEY_UNLOCKED = "unlocked"
   const val KEY_VISIBLE = "visible"
   const val KEY_TURN_STATE = "turnState"
+  const val KEY_RESTARTED = "restarted"
 }
