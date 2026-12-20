@@ -1,1 +1,1 @@
-Run Claude Code, Codex, and OpenCode in a real Linux terminal on your phone
+A pocket Linux desktop for Claude Code, Codex, and OpenCode
