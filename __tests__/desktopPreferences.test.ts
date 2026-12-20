@@ -66,6 +66,8 @@ describe('palette & wallpapers', () => {
       expect(wallpaper.loginBlur).toBeDefined();
       expect(getThemeTokens(id)).toBe(tokens);
       expect(getThemeWallpaper(id)).toBe(wallpaper);
+      expect(getThemeWallpaper(id, true).wallpaper).not.toEqual(wallpaper.wallpaper);
+      expect(getThemeWallpaper(id, true).loginBlur).not.toEqual(wallpaper.loginBlur);
     }
 
     expect(isThemeId('solarized')).toBe(false);

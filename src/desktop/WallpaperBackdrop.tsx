@@ -1,7 +1,7 @@
 import React from 'react';
-import {Image, StyleSheet, View, type StyleProp, type ViewStyle} from 'react-native';
+import {StyleSheet, View, type StyleProp, type ViewStyle} from 'react-native';
 import {useDesktopPreferences} from './ThemeContext';
-import {getThemeWallpaper} from './wallpapers';
+import {ThemeWallpaperImage, WallpaperImage} from './WallpaperImage';
 
 const BLURRED_SCRIM_COLOR = 'rgba(6, 9, 10, 0.32)';
 
@@ -26,22 +26,17 @@ export function WallpaperBackdrop({
 }: WallpaperBackdropProps): React.JSX.Element {
   const {preferences, theme} = useDesktopPreferences();
   const custom = preferences.wallpaperMode === 'custom' ? preferences.customWallpaper : undefined;
-  const asset = custom !== undefined
-    ? {wallpaper: {uri: custom.uri}, loginBlur: {uri: custom.blurUri}}
-    : preferences.wallpaperMode === 'solid' ? null : getThemeWallpaper(preferences.themeId);
+  const imageTestID = blurred ? 'wallpaper-image-blur' : 'wallpaper-image';
 
   return (
     <View style={[styles.root, {backgroundColor: theme.bg}, style]} testID={testID}>
-      {asset !== null ? (
+      {preferences.wallpaperMode !== 'solid' ? (
         <>
-          <Image
-            accessibilityElementsHidden
-            importantForAccessibility="no"
-            resizeMode="cover"
-            source={blurred ? asset.loginBlur : asset.wallpaper}
-            style={styles.image}
-            testID={blurred ? 'wallpaper-image-blur' : 'wallpaper-image'}
-          />
+          {custom === undefined ? (
+            <ThemeWallpaperImage themeId={preferences.themeId} blurred={blurred} testID={imageTestID} />
+          ) : (
+            <WallpaperImage source={{uri: blurred ? custom.blurUri : custom.uri}} testID={imageTestID} />
+          )}
           <View
             pointerEvents="none"
             style={[
@@ -58,8 +53,4 @@ export function WallpaperBackdrop({
 
 const styles = StyleSheet.create({
   root: {flex: 1},
-  // A require() source gives Image the asset's intrinsic width/height, which
-  // beat absoluteFill's insets; without 100% the wallpaper draws at its dp size
-  // from the top-left instead of covering the screen.
-  image: {height: '100%', left: 0, position: 'absolute', top: 0, width: '100%'},
 });

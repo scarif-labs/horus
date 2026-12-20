@@ -1,8 +1,8 @@
 import React from 'react';
-import {Image, StyleSheet, Text, View} from 'react-native';
+import {StyleSheet, Text, View} from 'react-native';
 import {useDesktopPreferences} from '../desktop/ThemeContext';
 import type {WallpaperMode} from '../desktop/desktopPreferences';
-import {THEME_WALLPAPERS} from '../desktop/wallpapers';
+import {ThemeWallpaperImage} from '../desktop/WallpaperImage';
 import {THEME_IDS, THEME_META, THEMES} from '../terminal/palette';
 import {Segmented} from './controls/Segmented';
 import {EntryIcon} from './EntryIcon';
@@ -19,7 +19,7 @@ const WALLPAPER_OPTIONS: readonly Readonly<{
   {
     value: 'theme',
     label: 'Theme artwork',
-    accessibilityLabel: 'Theme artwork. Shows the dithered wallpaper.',
+    accessibilityLabel: 'Theme artwork. Shows the built-in wallpaper.',
     testID: 'settings-wallpaper-theme',
   },
   {
@@ -31,7 +31,7 @@ const WALLPAPER_OPTIONS: readonly Readonly<{
   {
     value: 'solid',
     label: 'Solid colour',
-    accessibilityLabel: 'Solid colour. Saves about 3.5 MB of memory.',
+    accessibilityLabel: 'Solid colour. Uses less memory.',
     testID: 'settings-wallpaper-solid',
   },
 ];
@@ -60,10 +60,10 @@ export function DesktopAppearancePanel(): React.JSX.Element {
   const wallpaperCaption = pickFailed
     ? 'Couldn’t use that photo. Try another one.'
     : preferences.wallpaperMode === 'solid'
-      ? 'Uses a flat theme colour behind windows. Saves about 3.5 MB of memory.'
+      ? 'Uses a flat theme colour behind windows to save memory.'
       : preferences.wallpaperMode === 'custom'
         ? 'Shows your photo behind windows. Long-press the home screen to change it.'
-        : 'Shows the dithered theme artwork. Long-press the home screen to use a photo instead.';
+        : 'Shows the built-in theme artwork. Long-press the home screen to use a photo instead.';
 
   return (
     <View testID="settings-desktop-appearance">
@@ -72,7 +72,6 @@ export function DesktopAppearancePanel(): React.JSX.Element {
         {THEME_IDS.map(id => {
           const meta = THEME_META[id];
           const tileTheme = THEMES[id];
-          const wallpaper = THEME_WALLPAPERS[id];
           const selected = preferences.themeId === id;
 
           return (
@@ -92,13 +91,7 @@ export function DesktopAppearancePanel(): React.JSX.Element {
               ]}
               testID={`settings-theme-${id}`}>
               <View style={[styles.previewStage, {backgroundColor: tileTheme.bg}]}>
-                <Image
-                  accessibilityElementsHidden
-                  importantForAccessibility="no"
-                  resizeMode="cover"
-                  source={wallpaper.loginBlur}
-                  style={styles.previewBackdrop}
-                />
+                <ThemeWallpaperImage themeId={id} blurred testID={`settings-theme-${id}-wallpaper`} />
                 <View
                   style={[
                     styles.miniWindow,
@@ -202,15 +195,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     paddingHorizontal: 10,
     paddingTop: 10,
-  },
-  previewBackdrop: {
-    bottom: 0,
-    height: '100%',
-    left: 0,
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    width: '100%',
   },
   miniWindow: {
     borderTopLeftRadius: 6,

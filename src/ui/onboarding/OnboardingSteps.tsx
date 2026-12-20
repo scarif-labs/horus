@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import {WidgetSurface} from '../../desktop/MacSystemWidgets';
 import {useDesktopPreferences, useTheme} from '../../desktop/ThemeContext';
-import {THEME_WALLPAPERS} from '../../desktop/wallpapers';
+import {ThemeWallpaperImage} from '../../desktop/WallpaperImage';
 import {DISTRO_NAMES, type LinuxDistro, type NewProfileUser} from '../../profile/profileStore';
 import {ALPINE_ROOTFS, DEBIAN_ROOTFS} from '../../terminal/distroContract';
 import {ALPINE_MIRRORS, npmRegistryFor, rootfsUrl} from '../../terminal/downloadSources';
@@ -230,7 +230,6 @@ export function EnvironmentStep({
           {THEME_IDS.map(id => {
             const meta = THEME_META[id];
             const tileTheme = THEMES[id];
-            const wallpaper = THEME_WALLPAPERS[id];
             const selected = preferences.themeId === id;
             return (
               <Pressable
@@ -248,13 +247,7 @@ export function EnvironmentStep({
                 ]}
                 testID={`onboarding-theme-${id}`}>
                 <View style={[styles.themeStrip, {backgroundColor: tileTheme.bg}]}>
-                  <Image
-                    accessibilityElementsHidden
-                    importantForAccessibility="no"
-                    resizeMode="cover"
-                    source={wallpaper.loginBlur}
-                    style={styles.themeStripImage}
-                  />
+                  <ThemeWallpaperImage themeId={id} blurred testID={`onboarding-theme-${id}-wallpaper`} />
                   <View
                     style={[
                       styles.themeMiniAccent,
@@ -1341,15 +1334,6 @@ const styles = StyleSheet.create({
   themeStrip: {
     height: 30,
     overflow: 'hidden',
-  },
-  themeStripImage: {
-    bottom: 0,
-    height: '100%',
-    left: 0,
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    width: '100%',
   },
   themeMiniAccent: {
     borderRadius: 2,

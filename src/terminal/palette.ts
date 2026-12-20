@@ -212,11 +212,10 @@ export const THEME_META: Readonly<Record<ThemeId, ThemeMeta>> = {
     swatchAccent: '#7AA2F7',
     tagline: 'Indigo dusk & neon cobalt',
   },
-  // Shown as "Caravan" to match its camel-caravan wallpaper; the id stays
-  // 'kanagawa' (the palette it is built on) so saved preferences still load.
+  // Keep the original palette ID so saved preferences continue to load.
   kanagawa: {
     id: 'kanagawa',
-    name: 'Caravan',
+    name: 'Carava',
     swatchPrimary: '#1F1F28',
     swatchAccent: '#E6C384',
     tagline: 'Desert dusk & harvest gold',

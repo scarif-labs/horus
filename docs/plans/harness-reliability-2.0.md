@@ -35,6 +35,8 @@ The installer work carries forward the applicable fixes proposed in PR #377. For
 - **Android API 33, ARM64 emulator:** the full Alpine and Debian harness suites passed.
 - **Android API 27, ARM64 emulator:** the local Alpine and Debian identity probes passed, as did the Debian loopback SSH identity probe. The Debian checks covered the user switch and verified that the guest saw the same workspace filesystem device ID as Android. On both distributions, the full suites completed the Codex and OpenCode checks before reaching Claude Code. Claude’s cold download failed in the initial and retry runs with DNS, connection or transfer timeouts while contacting the upstream download host. Both API 27 matrix rows remain release blockers.
 
+These results apply to the candidate committed as `9e7904e`. The later wallpaper source and assets change the release fingerprint, so the updated candidate needs fresh results for all six matrix rows.
+
 [Harness matrix records](../verification/harness/2.0.0/)
 
 ## Recovery and rollout
