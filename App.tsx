@@ -11,6 +11,7 @@ import nativeTerminalRuntime, {type TerminalToolchainTarget} from './src/native/
 import {buildOpenInFolderCommand, copyTextToClipboard, listGuestDirectory} from './src/files/fileExplorer';
 import {githubRepositoryError, githubRepositoryFromFullName, isGithubAuthBroken, listGithubRepositories, type GithubAccount, type GithubRepositoryListProgress} from './src/projects/githubRepositories';
 import {clearStoredGithubAccount, readStoredGithubAccount, saveGithubAccount} from './src/projects/githubAccountStore';
+import {readProjectOpenTimes, saveProjectOpenTimes, type ProjectOpenTimes} from './src/projects/projectOpenTimes';
 import {isGithubRepositoryListStale, readGithubRepositoryCache, saveGithubRepositoryCache} from './src/projects/githubRepositoryCache';
 import {GITHUB_AUTH_LOGIN_COMMAND, openGithubDeviceLoginUrl} from './src/projects/githubDeviceLogin';
 import {
@@ -273,9 +274,7 @@ function AppContent(): React.JSX.Element {
   const [githubError, setGithubError] = React.useState<ProjectGithubError | undefined>();
   const [cloneError, setCloneError] = React.useState<ProjectCloneError | undefined>();
   const [pickerState, setPickerState] = React.useState<ProjectPickerState>(INITIAL_PROJECT_PICKER_STATE);
-  const [lastOpenedByHarness, setLastOpenedByHarness] = React.useState<
-    Readonly<Record<string, Readonly<Record<string, number>>>>
-  >({});
+  const [lastOpenedByHarness, setLastOpenedByHarness] = React.useState<ProjectOpenTimes>({});
   const lastOpenedByHarnessRef = React.useRef(lastOpenedByHarness);
   lastOpenedByHarnessRef.current = lastOpenedByHarness;
   // Which surface refreshes on arrival, and whether it also queries GitHub.
@@ -933,17 +932,43 @@ function AppContent(): React.JSX.Element {
     });
   }, [openSingletonWindow]);
 
+  // The picker preselects the folder last opened with each harness, also
+  // after the app restarts.
+  React.useEffect(() => {
+    if (activeDistro === undefined) return undefined;
+    let cancelled = false;
+    void readProjectOpenTimes(activeDistro).then(stored => {
+      if (cancelled) return;
+      // Opens recorded while the read was in flight win.
+      setLastOpenedByHarness(current => {
+        const merged: Record<string, Readonly<Record<string, number>>> = {...stored};
+        for (const [harness, projects] of Object.entries(current)) {
+          merged[harness] = {...(merged[harness] ?? {}), ...projects};
+        }
+        return merged;
+      });
+    });
+    return () => {
+      cancelled = true;
+      setLastOpenedByHarness({});
+    };
+  }, [activeDistro]);
+
   const recordProjectOpened = React.useCallback((toolchain: string | undefined, projectName: string) => {
     if (toolchain === undefined) return;
     const now = Date.now();
-    setLastOpenedByHarness(current => ({
+    const current = lastOpenedByHarnessRef.current;
+    const next: ProjectOpenTimes = {
       ...current,
       [toolchain]: {
         ...(current[toolchain] ?? {}),
         [projectName]: now,
       },
-    }));
-  }, []);
+    };
+    lastOpenedByHarnessRef.current = next;
+    setLastOpenedByHarness(next);
+    if (activeDistro !== undefined) void saveProjectOpenTimes(activeDistro, next);
+  }, [activeDistro]);
 
   const pickPreferredLocalKey = React.useCallback(
     (localProjects: readonly ProjectSummary[], toolchain: string | undefined): string | undefined => {

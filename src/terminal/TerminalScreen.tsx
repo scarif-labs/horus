@@ -1153,9 +1153,9 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
     if (input === null) return;
     if (nativeTerminalInput) {
       input.focus();
-      if (!keyboardVisible) {
-        setKeyboardShowRequest(value => value >= Number.MAX_SAFE_INTEGER ? 1 : value + 1);
-      }
+      // Always ask: keyboardDidHide can lag a Back press, and asking while
+      // the keyboard is up does nothing.
+      setKeyboardShowRequest(value => value >= Number.MAX_SAFE_INTEGER ? 1 : value + 1);
       return;
     }
     if (Keyboard.isVisible()) {
@@ -1173,7 +1173,7 @@ export function TerminalScreen({client: providedClient, runtime = undefined, onB
         else terminalInputRef.current?.focus();
       }
     });
-  }, [keyboardVisible, nativeTerminalInput, running]);
+  }, [nativeTerminalInput, running]);
 
   // Opening COPY blurs the input and hides the keyboard. Runs after the
   // commit that re-enables the input, so the native editor accepts focus and

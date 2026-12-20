@@ -432,6 +432,23 @@ class HorusDeviceModule(
     promise.resolve(Arguments.createMap().apply { putString("status", "success") })
   }
 
+  /** The project picker's last-opened times, as JSON the JS side validates; null if none. */
+  @ReactMethod
+  fun getProjectOpenTimes(promise: Promise) {
+    promise.resolve(desktopPreferences.getString(KEY_PROJECT_OPEN_TIMES, null))
+  }
+
+  /** Keeps folder names and times only, never paths outside the workspace or contents. */
+  @ReactMethod
+  fun saveProjectOpenTimes(json: String, promise: Promise) {
+    if (json.length > MAX_PROJECT_OPEN_TIMES_CHARS) {
+      promise.resolve(Arguments.createMap().apply { putString("status", "too_large") })
+      return
+    }
+    desktopPreferences.edit().putString(KEY_PROJECT_OPEN_TIMES, json).apply()
+    promise.resolve(Arguments.createMap().apply { putString("status", "success") })
+  }
+
   @ReactMethod
   fun getDesktopPreferences(promise: Promise) {
     try {
@@ -722,6 +739,8 @@ class HorusDeviceModule(
     // About 40 chars per repository: thousands of repositories, still a small file.
     private const val MAX_GITHUB_REPOSITORY_CACHE_CHARS = 256 * 1024
     private const val KEY_DESKTOP_THEME_ID = "themeId"
+    private const val KEY_PROJECT_OPEN_TIMES = "projectOpenTimes"
+    private const val MAX_PROJECT_OPEN_TIMES_CHARS = 32 * 1024
     private const val KEY_DESKTOP_WALLPAPER_MODE = "wallpaperMode"
     private const val DEFAULT_DESKTOP_THEME_ID = "horus"
     private const val DEFAULT_DESKTOP_WALLPAPER_MODE = "theme"

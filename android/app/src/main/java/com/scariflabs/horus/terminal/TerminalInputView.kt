@@ -488,8 +488,10 @@ class TerminalInputView(context: ThemedReactContext) : EditText(context), ReactP
     post {
       if (!isAttachedToWindow || !terminalEnabled || sessionId == null) return@post
       requestFocus()
+      // An explicit request: the IME ignores implicit ones once the user has
+      // hidden it with Back, so a tap on the terminal would not bring it back.
       (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
-          ?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+          ?.showSoftInput(this, 0)
     }
   }
 
