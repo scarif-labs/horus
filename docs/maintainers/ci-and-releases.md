@@ -128,9 +128,10 @@ test app, then runs the Alpine and Debian methods of `HarnessReleaseDeviceTest`.
 Allow time and storage for rootfs and agent downloads. Keep sanitized
 instrumentation logs with the acceptance record. Review and commit the six
 result files under `docs/verification/harness/<version>/` before creating the
-release tag. The tag workflow rejects missing, failed or stale results using
-a fingerprint of the build and test sources and pinned native submodules.
-Rebuild and rerun the matrix after changing those inputs.
+release tag. The tag workflow checks the results against a fingerprint of the
+build and test sources and pinned native submodules, and reports missing,
+failed or stale results as a warning without failing the tag build. Rebuild
+and rerun the matrix after changing those inputs.
 
 The matrix checks real package provisioning, guest identity and launch probes.
 It simulates partial-download state and an older receipt for the rollback
