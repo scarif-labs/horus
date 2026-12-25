@@ -64,6 +64,8 @@ export function HorusButton({
           ? theme.accent
           : theme.ink;
 
+  const textColorStyle = {color: textColor};
+
   return (
     <InteractivePressable
       accessibilityHint={accessibilityHint}
@@ -78,7 +80,7 @@ export function HorusButton({
         compact && styles.compact,
         variant === 'quiet' && styles.quiet,
         containerColors,
-        {opacity: isDisabled ? 0.45 : 1},
+        isDisabled && styles.disabled,
         style,
       ]}
       testID={testID}>
@@ -91,7 +93,7 @@ export function HorusButton({
           styles.label,
           compact && styles.compactLabel,
           variant === 'primary' && styles.primaryLabel,
-          {color: textColor},
+          textColorStyle,
         ]}>
         {label}
       </Text>
