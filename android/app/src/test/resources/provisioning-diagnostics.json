@@ -17,7 +17,7 @@
   },
   {
     "raw": "curl: (6) Could not resolve host: secret.invalid",
-    "safe": "Could not resolve a download host."
+    "safe": "Could not resolve a download host.\nInstaller error code: curl 6"
   },
   {
     "raw": "ETIMEDOUT https://private.invalid/token",
@@ -25,7 +25,7 @@
   },
   {
     "raw": "npm error code EIDLETIMEOUT\nnpm error Idle timeout reached for host `registry.private.invalid:443`",
-    "safe": "A download connection timed out."
+    "safe": "A download connection timed out.\nInstaller error code: npm EIDLETIMEOUT"
   },
   {
     "raw": "ENETUNREACH private-env",
@@ -45,7 +45,7 @@
   },
   {
     "raw": "curl: (22) sensitive URL",
-    "safe": "The download server returned an HTTP error."
+    "safe": "The download server returned an HTTP error.\nInstaller error code: curl 22"
   },
   {
     "raw": "command not found: secret-command",
@@ -165,14 +165,46 @@
   },
   {
     "raw": "curl: (23) Failure writing output to destination /private/file",
-    "safe": "Writing package files to the phone's storage failed."
+    "safe": "Writing package files to the phone's storage failed.\nInstaller error code: curl 23"
   },
   {
     "raw": "curl: (35) OpenSSL SSL_connect: error for https://private.invalid",
-    "safe": "The secure download connection failed (TLS)."
+    "safe": "The secure download connection failed (TLS).\nInstaller error code: curl 35"
   },
   {
     "raw": "Android blocked starting the installer in the background.",
     "safe": "Android blocked starting the installer in the background."
+  },
+  {
+    "raw": "npm error code ETARGET\nnpm error notarget No matching version found for @private/SYNTHETIC_PACKAGE@1.2.3.",
+    "safe": "The requested package version is missing from the package index.\nInstaller error code: npm ETARGET"
+  },
+  {
+    "raw": "npm ERR! code E503",
+    "safe": "The package manager reported an installation error.\nInstaller error code: npm E503"
+  },
+  {
+    "raw": "npm error code SYNTHETIC_SECRET\nnpm error code ETARGET_SYNTHETIC_SECRET\nnpm error code 1234",
+    "safe": "The package manager reported an installation error."
+  },
+  {
+    "raw": "curl: (77) error adding trust anchors from file: /private/SYNTHETIC_PATH",
+    "safe": "The security certificates needed for downloads are missing or unreadable.\nInstaller error code: curl 77"
+  },
+  {
+    "raw": "curl: (777) SYNTHETIC_SECRET",
+    "safe": "Installer output was omitted because it contained no recognized safe diagnostic message."
+  },
+  {
+    "raw": " installed SYNTHETIC_PACKAGE package post-installation script subprocess returned error exit status 127",
+    "safe": "Installer error code: dpkg 127"
+  },
+  {
+    "raw": "ERROR: private-1.0-r0.post-install: script exited with error 127",
+    "safe": "The package manager reported an installation error.\nInstaller error code: apk 127"
+  },
+  {
+    "raw": "Installer error code: npm SYNTHETIC_SECRET\nInstaller error code: curl 77 SYNTHETIC_SECRET",
+    "safe": "Installer output was omitted because it contained no recognized safe diagnostic message."
   }
 ]

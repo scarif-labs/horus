@@ -275,10 +275,13 @@ ${CODEX_PAYLOAD.prependIndent("      ")}
         esac
       }
       agent_npm_attempt() {
+        # Never add --prefer-offline: it trusts a cached package index of any
+        # age, so a pin published after that index fails with ETARGET forever.
+        # npm still reuses cached tarballs, which it verifies by checksum.
         npm_status=0
         npm install --global --force --prefix "${'$'}stage" --omit=optional --ignore-scripts \
           --no-package-lock --no-audit --no-fund --no-progress --loglevel=error \
-          --prefer-offline --fetch-retries=0 --fetch-timeout=${DOWNLOAD_TIMEOUT_SECONDS * 1000} \
+          --fetch-retries=0 --fetch-timeout=${DOWNLOAD_TIMEOUT_SECONDS * 1000} \
           "${'$'}@" >"${'$'}stage/npm.log" 2>&1 ||
           npm_status=${'$'}?
         cat "${'$'}stage/npm.log"

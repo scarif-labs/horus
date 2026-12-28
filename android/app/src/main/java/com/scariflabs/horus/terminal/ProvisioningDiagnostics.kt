@@ -18,6 +18,7 @@ internal object ProvisioningText {
     "permission denied|EACCES" to "Permission denied while installing packages.",
     "failed to (extract|commit)|operation not permitted|too many links|function not implemented|read-only file system|cross-device link|I/O error|failure writing output|curl: \\(23\\)|EPERM|EMLINK|EXDEV|EROFS" to "Writing package files to the phone's storage failed.",
     "could not resolve|temporary failure resolving|temporary failure (in name )?resolution|ENOTFOUND|EAI_AGAIN|EAI_NONAME|DNS:" to "Could not resolve a download host.",
+    "curl: \\(77\\)|error adding trust anchors|error setting certificate" to "The security certificates needed for downloads are missing or unreadable.",
     "TLS:|SSL certificate|certificate verify failed|certificate not trusted|certificate has expired|not yet valid|UNABLE_TO_VERIFY_LEAF_SIGNATURE|SELF_SIGNED_CERT|ERR_TLS_|curl: \\(35\\)" to "The secure download connection failed (TLS).",
     "timed out|ETIMEDOUT|\\bEIDLETIMEOUT\\b|Idle timeout reached for host|curl: \\(28\\)" to "A download connection timed out.",
     "ENETUNREACH|ECONN|EHOSTUNREACH|failed to fetch|unable to fetch|fetch failed|network is unreachable|network unreachable|host is unreachable|connection refused|connection reset|socket hang up|network socket disconnected|curl: \\((7|52|56)\\)" to "Network is unreachable while downloading packages.",
@@ -26,13 +27,30 @@ internal object ProvisioningText {
     "web page instead of.*installer" to "The download returned a web page instead of an installer.",
     "curl: \\(22\\)|HTTP[^\\n]*(401|403|404|407|429|500|502|503|504)" to "The download server returned an HTTP error.",
     "BAD signature|UNTRUSTED signature|integrity error|integrity check failed|EINTEGRITY|BAD archive|BAD checksum|failed its checksum|hash sum mismatch|checksum mismatch|format is invalid|unexpected end of file" to "A downloaded package was damaged or failed its signature check.",
+    "\\bETARGET\\b|no matching version found" to "The requested package version is missing from the package index.",
     "unable to select packages|unable to locate package|has no installation candidate|could not find a repo|no such package|index not found|E404" to "A required package is missing from the package list.",
     "unmet dependencies|broken packages|unsatisfiable constraints|conflicts with" to "Package dependencies could not be resolved.",
     "command not found|no such file or directory" to "A required installation command or file was not found.",
     "^(E:|ERROR:|npm (error|ERR!)|dpkg: error|apk: error)" to "The package manager reported an installation error.",
   ).map { (pattern, summary) -> Regex(pattern, RegexOption.IGNORE_CASE) to summary }
   private val safe = rules.map { it.second }.toSet() + setOf(EMPTY, OMITTED, BACKGROUND_START_BLOCKED)
-  fun summary(line: String): String? = if (line in safe) line else rules.firstOrNull { it.first.containsMatchIn(line) }?.second
+  // Only these known npm codes and small numbers are exported, never other text.
+  private const val NPM_CODES =
+    "ETARGET|E[45][0-9]{2}|EACCES|EAI_AGAIN|EAI_FAIL|EBADENGINE|EBADPLATFORM|EBUSY|ECONNABORTED|ECONNREFUSED|ECONNRESET|EEXIST|EHOSTUNREACH|EIDLETIMEOUT|EINTEGRITY|EINVAL|EIO|EJSONPARSE|ELOOP|EMFILE|EMLINK|ENETUNREACH|ENOENT|ENOMEM|ENOSPC|ENOTCACHED|ENOTDIR|ENOTEMPTY|ENOTFOUND|ENOVERSIONS|EPERM|EPIPE|EPROTO|ERESOLVE|EROFS|ERR_SOCKET_TIMEOUT|ETIMEDOUT|EUSAGE|EXDEV|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|UNABLE_TO_VERIFY_LEAF_SIGNATURE|[0-9]{1,3}"
+  private const val CODE_PREFIX = "Installer error code: "
+  private val codeRules = listOf(
+    "npm" to "^npm (?:error|ERR!) code ($NPM_CODES)$",
+    "curl" to "^curl: \\(([0-9]{1,2})\\)",
+    "dpkg" to "returned error exit status ([0-9]{1,3})$",
+    "apk" to "script exited with error ([0-9]{1,3})$",
+  ).map { (tool, pattern) -> tool to Regex(pattern) }
+  private val safeCode = Regex("^$CODE_PREFIX(?:npm (?:$NPM_CODES)|curl [0-9]{1,2}|(?:dpkg|apk) [0-9]{1,3})$")
+  /** The fixed lines that stand in for one line of installer output. */
+  fun project(line: String): List<String> = if (safeCode.matches(line)) listOf(line) else listOfNotNull(summary(line), code(line))
+  private fun code(line: String): String? = codeRules.firstNotNullOfOrNull { (tool, pattern) ->
+    pattern.find(line)?.let { "$CODE_PREFIX$tool ${it.groupValues[1]}" }
+  }
+  private fun summary(line: String): String? = if (line in safe) line else rules.firstOrNull { it.first.containsMatchIn(line) }?.second
 }
 
 /** All fields are bounded and request-free, including fallback diagnostics for a pre-spawn failure. */
@@ -114,7 +132,7 @@ internal class ProvisioningOutput {
       text.substringAfter('=').toIntOrNull()?.takeIf { it in 0..255 }?.let { commandExit = it }
     } else if (text.isNotEmpty()) {
       observed = true
-      ProvisioningText.summary(text)?.let { summaries.add(it) }
+      summaries.addAll(ProvisioningText.project(text))
     }
   }
   @Synchronized fun result(outcome: String, exit: Int?): ProvisioningResult = ProvisioningResult(

@@ -335,7 +335,8 @@ class CodexRecoveryTest {
     assertEquals(recovered.second, 0, recovered.first)
     val npm = File(home, "npm.log")
     assertEquals(2, npm.readLines().size)
-    assertTrue(npm.readLines().all { it.contains("--prefer-offline") })
+    // A cached package index can predate the pin, which then fails with ETARGET on every retry.
+    assertTrue(npm.readLines().none { it.contains("offline") })
     val exhausted = ensure(mode = "reinstall", env = mapOf("NPM_TRANSIENT" to "always"))
     assertEquals(exhausted.second, 42, exhausted.first)
     assertEquals(4, npm.readLines().size)
