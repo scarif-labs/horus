@@ -44,6 +44,10 @@ const RULES: ReadonlyArray<readonly [string, string]> = [
     "Could not resolve a download host."
   ],
   [
+    "curl: \\(77\\)|error adding trust anchors|error setting certificate",
+    "The security certificates needed for downloads are missing or unreadable."
+  ],
+  [
     "TLS:|SSL certificate|certificate verify failed|certificate not trusted|certificate has expired|not yet valid|UNABLE_TO_VERIFY_LEAF_SIGNATURE|SELF_SIGNED_CERT|ERR_TLS_|curl: \\(35\\)",
     "The secure download connection failed (TLS)."
   ],
@@ -76,6 +80,10 @@ const RULES: ReadonlyArray<readonly [string, string]> = [
     "A downloaded package was damaged or failed its signature check."
   ],
   [
+    "\\bETARGET\\b|no matching version found",
+    "The requested package version is missing from the package index."
+  ],
+  [
     "unable to select packages|unable to locate package|has no installation candidate|could not find a repo|no such package|index not found|E404",
     "A required package is missing from the package list."
   ],
@@ -95,6 +103,29 @@ const RULES: ReadonlyArray<readonly [string, string]> = [
 const rules = RULES.map(([pattern, summary]) => [new RegExp(pattern, 'i'), summary] as const);
 const safe = new Set([...RULES.map(([, summary]) => summary), EMPTY_DIAGNOSTICS, OMITTED_DIAGNOSTICS, BACKGROUND_START_BLOCKED]);
 
+// Only these known npm codes and small numbers are exported, never other text.
+const NPM_CODES = 'ETARGET|E[45][0-9]{2}|EACCES|EAI_AGAIN|EAI_FAIL|EBADENGINE|EBADPLATFORM|EBUSY|ECONNABORTED|ECONNREFUSED|ECONNRESET|EEXIST|EHOSTUNREACH|EIDLETIMEOUT|EINTEGRITY|EINVAL|EIO|EJSONPARSE|ELOOP|EMFILE|EMLINK|ENETUNREACH|ENOENT|ENOMEM|ENOSPC|ENOTCACHED|ENOTDIR|ENOTEMPTY|ENOTFOUND|ENOVERSIONS|EPERM|EPIPE|EPROTO|ERESOLVE|EROFS|ERR_SOCKET_TIMEOUT|ETIMEDOUT|EUSAGE|EXDEV|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|UNABLE_TO_VERIFY_LEAF_SIGNATURE|[0-9]{1,3}';
+const CODE_PREFIX = 'Installer error code: ';
+const CODE_RULES = ([
+  ['npm', `^npm (?:error|ERR!) code (${NPM_CODES})$`],
+  ['curl', '^curl: \\(([0-9]{1,2})\\)'],
+  ['dpkg', 'returned error exit status ([0-9]{1,3})$'],
+  ['apk', 'script exited with error ([0-9]{1,3})$'],
+] as const).map(([tool, pattern]) => [tool, new RegExp(pattern)] as const);
+const SAFE_CODE = new RegExp(`^${CODE_PREFIX}(?:npm (?:${NPM_CODES})|curl [0-9]{1,2}|(?:dpkg|apk) [0-9]{1,3})$`);
+
+/** The fixed lines that stand in for one line of installer output. */
+function projectLine(text: string): string[] {
+  if (safe.has(text) || SAFE_CODE.test(text)) return [text];
+  const summary = rules.find(([pattern]) => pattern.test(text))?.[1];
+  const projected = summary === undefined ? [] : [summary];
+  for (const [tool, pattern] of CODE_RULES) {
+    const code = text.match(pattern)?.[1];
+    if (code !== undefined) return [...projected, `${CODE_PREFIX}${tool} ${code}`];
+  }
+  return projected;
+}
+
 /** Limits work, drops oversized lines whole and exports no raw values, even unknown secret formats. */
 export function sanitizeProvisionLog(raw: string | undefined): string {
   const tail = raw?.slice(-32768);
@@ -103,11 +134,7 @@ export function sanitizeProvisionLog(raw: string | undefined): string {
   for (const line of tail.split(/\r\n?|\n/)) {
     if (line.length > 2048) continue;
     const text = line.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').trim();
-    if (safe.has(text)) summaries.add(text);
-    else {
-      const match = rules.find(([pattern]) => pattern.test(text));
-      if (match !== undefined) summaries.add(match[1]);
-    }
+    for (const safeLine of projectLine(text)) summaries.add(safeLine);
   }
   return Array.from(summaries).join('\n').slice(0, MAX_DIAGNOSTIC_LOG_CHARS) || OMITTED_DIAGNOSTICS;
 }

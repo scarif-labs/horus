@@ -2134,6 +2134,60 @@ class ProotSessionLauncherTest {
     }
   }
 
+  @Test
+  fun claudeSetupRestoresMissingDownloadCertificates() {
+    val base = Files.createTempDirectory("horus-claude-certificates").toFile()
+    try {
+      val rootfs = File(base, "rootfs/etc").apply { mkdirs() }.parentFile!!
+      val home = File(base, "home").apply { mkdirs() }
+      val script = launcher(base, File(base, "proc").apply { mkdirs() })
+        .toolchainProvisionLaunchSpec(rootfs, home, TerminalRuntimeContract.TOOLCHAIN_TARGET_CLAUDE).argv.last()
+      val bundle = File(base, "ca-certificates.crt")
+      val helper = script.lines().filter { it.trim().startsWith("ca_bundle=") || it.trim().startsWith("has_ca_bundle()") }
+      assertEquals(2, helper.size)
+      val start = script.indexOf("claude_dependencies() {")
+      val end = script.lastIndexOf("else", script.indexOf("# Debian's npm is installed separately", start))
+      assertTrue(start in 0 until end)
+      val setup = helper.joinToString("\n").replace("/etc/ssl/certs/ca-certificates.crt", bundle.path) + "\n" + script.substring(start, end)
+      val bin = File(base, "bin").apply { mkdirs() }
+      for (name in listOf("zsh", "bash", "curl", "update-ca-certificates")) {
+        File(bin, name).apply {
+          writeText(if (name.startsWith("update")) "#!/bin/sh\n[ \"\$REBUILD\" = 0 ] || echo certificate > '${bundle.path}'\n" else "#!/bin/sh\n")
+          setExecutable(true)
+        }
+      }
+      fun run(installs: Boolean, status: Int, rebuild: Boolean): Pair<Int, String> {
+        val install = if (installs) "echo certificate > '${bundle.path}'; " else ""
+        val stubs = """
+          set -eu
+          horus_pkg=apt
+          pkgs_claude=ca-certificates
+          mark_provision_stage() { echo "stage:${'$'}1"; }
+          run_logged() { shift; echo "run:${'$'}1"; "${'$'}@"; }
+          pkg_install() { echo install; ${install}return $status; }
+        """.trimIndent()
+        val process = ProcessBuilder("/bin/sh", "-c", "$stubs\n$setup\necho ready").redirectErrorStream(true).apply {
+          environment()["PATH"] = "${bin.path}:${System.getenv("PATH")}"
+          environment()["REBUILD"] = if (rebuild) "1" else "0"
+        }.start()
+        assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        return process.exitValue() to process.inputStream.bufferedReader().readText().trim()
+      }
+
+      // curl is present, but an interrupted install left no certificates.
+      assertEquals(0 to "stage:apk\ninstall\nready", run(installs = true, status = 0, rebuild = false))
+      assertEquals("a complete setup installs nothing", 0 to "ready", run(installs = false, status = 0, rebuild = false))
+      bundle.writeText("")
+      assertEquals(0 to "stage:apk\ninstall\nrun:update-ca-certificates\nready", run(installs = false, status = 0, rebuild = true))
+      bundle.delete()
+      assertEquals(0 to "stage:apk\ninstall\nrun:update-ca-certificates\nready", run(installs = false, status = 100, rebuild = true))
+      bundle.delete()
+      assertEquals(21 to "stage:apk\ninstall\nrun:update-ca-certificates\nstage:apk_failed", run(installs = false, status = 100, rebuild = false))
+    } finally {
+      base.deleteRecursively()
+    }
+  }
+
   private fun launcher(
     base: File,
     hostProc: File,

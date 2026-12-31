@@ -28,7 +28,7 @@ class ProvisioningDiagnosticsTest {
   @Test fun usefulStderrSurvives() {
     val result = run("echo 'curl: (6) Could not resolve host: private.invalid' >&2; exit 6")
     assertEquals(6, result.exitCode)
-    assertEquals("Could not resolve a download host.", result.log)
+    assertEquals("Could not resolve a download host.\nInstaller error code: curl 6", result.log)
     assertEquals("toolchain_network", result.errorCode())
   }
   @Test fun emptyFailureHasExplicitFallback() {

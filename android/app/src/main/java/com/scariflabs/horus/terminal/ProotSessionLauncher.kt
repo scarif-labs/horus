@@ -1575,6 +1575,10 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
         pkgs_procps="procps-ng"
         has_python_venv() { true; }
       fi
+      # An interrupted install can leave curl without the certificates it needs
+      # for HTTPS. curl then exits 77 on every download.
+      ca_bundle=/etc/ssl/certs/ca-certificates.crt
+      has_ca_bundle() { [ -s "${'$'}ca_bundle" ]; }
       # The latest progress line, for the app to show while tools install.
       pkg_progress=/root/.cache/horus/provision-progress
       pkg_status=/root/.cache/horus/pkg-status
@@ -1815,12 +1819,19 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
         fi
       elif [ "${'$'}target" = claude ]; then
         claude_dependencies() {
-          command -v zsh >/dev/null 2>&1 && command -v bash >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 &&
+          command -v zsh >/dev/null 2>&1 && command -v bash >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 && has_ca_bundle &&
             { [ "${'$'}horus_pkg" != apk ] || { [ -e /usr/lib/libgcc_s.so.1 ] && [ -e /usr/lib/libstdc++.so.6 ]; }; }
         }
         if ! claude_dependencies; then
           mark_provision_stage apk
-          if ! pkg_install /root/.cache/horus/alpine-bootstrap.log ${'$'}pkgs_claude; then
+          claude_packages_status=0
+          pkg_install /root/.cache/horus/alpine-bootstrap.log ${'$'}pkgs_claude || claude_packages_status=${'$'}?
+          # The package manager skips a package it already lists as installed,
+          # even when the bundle that package generates is missing.
+          if ! has_ca_bundle && command -v update-ca-certificates >/dev/null 2>&1; then
+            run_logged /root/.cache/horus/alpine-bootstrap.log update-ca-certificates || true
+          fi
+          if [ "${'$'}claude_packages_status" -ne 0 ]; then
             if ! claude_dependencies || ! zsh -fc ':' >/dev/null 2>&1; then
               mark_provision_stage apk_failed
               exit 21
@@ -2042,7 +2053,7 @@ ${PACKAGE_LOCK_SCRIPT.prependIndent("      ")}
       }
       prepare_agent_packages() {
         if [ "${'$'}tool" = claude ]; then
-          if ! command -v curl >/dev/null 2>&1 ||
+          if ! command -v curl >/dev/null 2>&1 || [ ! -s /etc/ssl/certs/ca-certificates.crt ] ||
             { [ -e /etc/alpine-release ] && { [ ! -e /usr/lib/libgcc_s.so.1 ] || [ ! -e /usr/lib/libstdc++.so.6 ]; }; }; then
             system_packages curl ca-certificates libgcc libstdc++
           fi
