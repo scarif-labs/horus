@@ -110,8 +110,8 @@ jobs:
           key: ${{ runner.os }}-zig-ghostty-${{ hashFiles('scripts/native/build-libghostty-vt.sh') }}
           restore-keys: |
             ${{ runner.os }}-zig-ghostty-
-      - name: Build libghostty-vt static libraries
-        run: bash scripts/native/build-libghostty-vt.sh
+      # Gradle's buildLibghosttyVt* tasks build libghostty-vt; the script
+      # reuses cached libraries whose build stamp still matches.
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}

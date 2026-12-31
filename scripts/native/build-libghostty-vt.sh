@@ -82,6 +82,16 @@ build_target() {
   local zig_target="$2"
   local target_out_dir="$3"
 
+  # Reuse a previous build (for example one restored from the CI cache) when
+  # its sources, compiler and options match this one.
+  local stamp_file="$target_out_dir/.horus-build-stamp"
+  local stamp
+  stamp="$GHOSTTY_VT_VERSION $SRC_SHA256 $DEPS_SHA256 zig-$(zig version) target-${zig_target:-host} ReleaseFast baseline strip"
+  if [ -f "$target_out_dir/lib/libghostty-vt.a" ] && [ -f "$stamp_file" ] && [ "$(cat "$stamp_file")" = "$stamp" ]; then
+    echo "=== libghostty-vt for $arch is up to date ($target_out_dir) ==="
+    return 0
+  fi
+
   echo "=== Building libghostty-vt for $arch ($zig_target) ==="
   local work_dir
   # Resolve symlinks (macOS temp dirs live under /var -> /private/var), or
@@ -129,6 +139,7 @@ build_target() {
 
   rm -rf "$work_dir" "$cache_dir"
   trap - EXIT
+  echo "$stamp" > "$stamp_file"
   echo "=== Successfully built libghostty-vt for $arch -> $target_out_dir ==="
 }
 
